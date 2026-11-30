@@ -118,6 +118,9 @@ fun App(
 
     var selectedTimeEntry by remember { mutableStateOf<TimeEntry?>(null) }
     var timeEntries by remember { mutableStateOf<List<TimeEntry>>(emptyList()) }
+    var entriesMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var entriesUser by remember { mutableStateOf<User?>(null) }
+    var entriesConfigVersion by remember { mutableStateOf(0) }
     var isLoading by remember { mutableStateOf(false) } // For data loading
     var isGlobalLoading by remember { mutableStateOf(false) } // For global loading (config changes)
     var deletingEntryId by remember { mutableStateOf<Int?>(null) }
@@ -273,6 +276,8 @@ fun App(
         // month change never cancels it on its own — track and cancel the previous load
         // explicitly, otherwise a late reply overwrites a newer month's entries.
         loadJob?.cancel()
+        val user = impersonatedUser
+        val version = configVersion
         loadJob = scope.launch {
             isLoading = true
             try {
@@ -280,6 +285,9 @@ fun App(
                     yearMonth.year,
                     yearMonth.monthValue
                 )
+                entriesMonth = yearMonth
+                entriesUser = user
+                entriesConfigVersion = version
                 // After loading, set selectedDate to first non-complete day of the month
                 selectedDate = computeFirstIncompleteDate(yearMonth, timeEntries, nonWorkingIsoDays)
             } catch (e: CancellationException) {
@@ -878,8 +886,9 @@ fun App(
                                 if (showLoading) {
                                     TimeEntriesListSkeleton(modifier = Modifier.fillMaxSize())
                                 } else {
-                                    // dailyHours is in the key because DateHeader reads it from config, not from a parameter
-                                    key(currentLanguage, dailyHours) {
+                                    // dailyHours is in the key because DateHeader reads it from config, not from a parameter.
+                                    // The entries* values rebuild the list when a reload replaces every row.
+                                    key(currentLanguage, dailyHours, entriesMonth, entriesUser, entriesConfigVersion) {
                                         TimeEntriesList(
                                             timeEntries = timeEntries,
                                             selectedTimeEntry = selectedTimeEntry,
