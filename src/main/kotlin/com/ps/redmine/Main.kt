@@ -923,35 +923,7 @@ fun App(
                                 timeEntry = selectedTimeEntry,
                                 redmineClient = redmineClient,
                                 onSave = { updatedEntry ->
-                                    try {
-                                        if (updatedEntry.id == null) {
-                                            redmineClient.createTimeEntry(updatedEntry)
-                                        } else {
-                                            redmineClient.updateTimeEntry(updatedEntry)
-                                        }
-                                        val previousTotal = totalHours
-                                        // Refresh the list
-                                        timeEntries = redmineClient.getTimeEntriesForMonth(
-                                            currentMonth.year,
-                                            currentMonth.monthValue
-                                        )
-                                        selectedDate = computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
-                                        selectedTimeEntry = null
-
-                                        val message = if (updatedEntry.id == null)
-                                            Strings["entry_created"]
-                                        else
-                                            Strings["entry_updated"]
-                                        notifier.success(message)
-
-                                        // Fire confetti when this save flips the month from incomplete to complete
-                                        celebrateIfMonthJustCompleted(previousTotal)
-
-                                        // Trigger focus back to Date field for next entry
-                                        focusRequestKey++
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
+                                    val showError: (Exception) -> Unit = { e ->
                                         handleException(
                                             e,
                                             notifier,
@@ -960,6 +932,51 @@ fun App(
                                             { showErrorDialog = it }
                                         )
                                     }
+                                    val saved = try {
+                                        if (updatedEntry.id == null) {
+                                            redmineClient.createTimeEntry(updatedEntry)
+                                        } else {
+                                            redmineClient.updateTimeEntry(updatedEntry)
+                                        }
+                                        true
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        showError(e)
+                                        false
+                                    }
+                                    if (!saved) return@TimeEntryDetail
+
+                                    val previousTotal = totalHours
+                                    // A failed refresh must still clear the form: the entry is saved,
+                                    // and saving the form again would create a duplicate.
+                                    val refreshed = try {
+                                        timeEntries = redmineClient.getTimeEntriesForMonth(
+                                            currentMonth.year,
+                                            currentMonth.monthValue
+                                        )
+                                        selectedDate = computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
+                                        true
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        showError(e)
+                                        false
+                                    }
+                                    val message = when {
+                                        updatedEntry.id == null && selectedTimeEntry != null -> Strings["entry_copied"]
+                                        updatedEntry.id == null -> Strings["entry_created"]
+                                        updatedEntry.date != selectedTimeEntry?.date -> Strings["entry_moved"]
+                                        else -> Strings["entry_updated"]
+                                    }
+                                    selectedTimeEntry = null
+                                    notifier.success(message)
+
+                                    // Fire confetti when this save flips the month from incomplete to complete
+                                    if (refreshed) celebrateIfMonthJustCompleted(previousTotal)
+
+                                    // Trigger focus back to Date field for next entry
+                                    focusRequestKey++
                                 },
                                 onCancel = {
                                     selectedTimeEntry = null
@@ -1156,7 +1173,10 @@ fun TimeEntryDetail(
         }
     }
 
-    fun saveEntry() {
+    val canMove = timeEntry?.id != null && date != timeEntry.date
+    var isMoving by remember { mutableStateOf(false) }
+
+    fun saveEntry(move: Boolean = false) {
         if (!isValid || isSaving || isGlobalLoading) {
             return
         }
@@ -1168,17 +1188,21 @@ fun TimeEntryDetail(
         // Set synchronously: onSave suspends, so the flag must already be visible to the
         // guards above by the time a second Ctrl+S is dispatched.
         isSaving = true
+        isMoving = move
+        // Built before launching so the id and the date come from the same click: a date
+        // change handled before the coroutine starts must not turn a copy into a move.
+        val saveDate = date
+        val timeEntryToSave = TimeEntry(
+            id = timeEntry?.id?.takeIf { move || saveDate == timeEntry.date },
+            date = saveDate,
+            hours = parsedHours ?: Hours.ZERO,
+            project = project,
+            issue = issue,
+            activity = activity,
+            comments = comments
+        )
         scope.launch {
             try {
-                val timeEntryToSave = TimeEntry(
-                    id = timeEntry?.id,
-                    date = date,
-                    hours = parsedHours ?: Hours.ZERO,
-                    project = project,
-                    issue = issue,
-                    activity = activity,
-                    comments = comments
-                )
                 onSave(timeEntryToSave)
             } catch (e: CancellationException) {
                 throw e
@@ -1355,7 +1379,11 @@ fun TimeEntryDetail(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (timeEntry == null) Strings["add_time_entry"] else Strings["edit_time_entry"],
+                    text = when {
+                        canMove -> Strings["copy_time_entry"]
+                        timeEntry == null -> Strings["add_time_entry"]
+                        else -> Strings["edit_time_entry"]
+                    },
                     style = MaterialTheme.typography.titleLarge
                 )
                 Button(
@@ -1378,7 +1406,8 @@ fun TimeEntryDetail(
                     selectedDate = date,
                     onDateSelected = { date = it; dateTouched = true },
                     modifier = Modifier.width(200.dp).heightIn(min = 48.dp).focusRequester(dateFocusRequester),
-                    locale = locale
+                    locale = locale,
+                    enabled = !isLoading && !isSaving && !isGlobalLoading
                 )
 
                 TextButton(
@@ -1652,21 +1681,25 @@ fun TimeEntryDetail(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Button(
-                    onClick = { saveEntry() },
-                    enabled = isValid && !isLoading && !isSaving && !isGlobalLoading
+                val canSave = isValid && !isLoading && !isSaving && !isGlobalLoading
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isSaving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
+                    if (canMove) {
+                        OutlinedButton(onClick = { saveEntry(move = true) }, enabled = canSave) {
+                            SaveButtonContent(Strings["move_entry"], busy = isSaving && isMoving)
                         }
-                        Text(if (timeEntry?.id == null) Strings["add_entry"] else Strings["update_entry"])
+                    }
+                    Button(onClick = { saveEntry() }, enabled = canSave) {
+                        SaveButtonContent(
+                            when {
+                                canMove -> Strings["copy_entry"]
+                                timeEntry?.id == null -> Strings["add_entry"]
+                                else -> Strings["update_entry"]
+                            },
+                            busy = isSaving && !isMoving
+                        )
                     }
                 }
             }
@@ -1678,6 +1711,22 @@ fun TimeEntryDetail(
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
             adapter = rememberScrollbarAdapter(scrollState)
         )
+    }
+}
+
+@Composable
+private fun SaveButtonContent(label: String, busy: Boolean) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp
+            )
+        }
+        Text(label)
     }
 }
 

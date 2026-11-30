@@ -247,7 +247,8 @@ Le bandeau supérieur regroupe les informations de statut et les actions globale
     - **Activité** — menu déroulant recherchable
     - **Commentaires** — obligatoires, 255 caractères max
 4. **Modifier une saisie existante** : cliquez sur n'importe quelle saisie de la liste pour la charger dans le
-   formulaire de droite.
+   formulaire de droite. Changer sa date propose deux boutons : **Copier** ajoute une copie au nouveau
+   jour sans toucher à l'originale, **Déplacer** déplace la saisie au nouveau jour.
 5. **Dupliquer une saisie** : chaque ligne possède une icône de copie qui ouvre un menu — dupliquer pour le même jour,
    pour le jour ouvré suivant, ou sur une plage de dates (seuls les jours ouvrés de la plage sont dupliqués).
 6. **Supprimer une saisie** : cliquez sur l'icône poubelle rouge de la ligne ; une boîte de confirmation s'affiche.

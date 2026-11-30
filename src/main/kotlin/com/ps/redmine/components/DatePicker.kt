@@ -26,7 +26,8 @@ fun DatePicker(
     selectedDate: LocalDate,
     onDateSelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
-    locale: Locale = Locale.getDefault()
+    locale: Locale = Locale.getDefault(),
+    enabled: Boolean = true
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var currentYearMonth by remember { mutableStateOf(YearMonth(selectedDate.year, selectedDate.month)) }
@@ -40,7 +41,7 @@ fun DatePicker(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             readOnly = true,
             trailingIcon = {
-                IconButton(onClick = { showDialog = true }) {
+                IconButton(onClick = { showDialog = true }, enabled = enabled) {
                     Icon(
                         imageVector = Icons.Filled.CalendarMonth,
                         contentDescription = Strings["date_label"],
@@ -63,6 +64,7 @@ fun DatePicker(
             )
             OutlinedButton(
                 onClick = { onDateSelected(selectedDate.previousBusinessDay()) },
+                enabled = enabled,
                 modifier = Modifier.height(28.dp).width(40.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                 shape = MaterialTheme.shapes.small,
@@ -76,6 +78,7 @@ fun DatePicker(
             Spacer(modifier = Modifier.width(4.dp))
             OutlinedButton(
                 onClick = { onDateSelected(selectedDate.nextBusinessDay()) },
+                enabled = enabled,
                 modifier = Modifier.height(28.dp).width(40.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                 shape = MaterialTheme.shapes.small,

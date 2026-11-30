@@ -232,7 +232,9 @@ The top bar groups status information and global actions:
     - **Issue** — searchable dropdown filtered by the selected project
     - **Activity** — searchable dropdown
     - **Comments** — required, max 255 characters
-4. **Edit existing entries**: click any entry in the list to load it into the form on the right.
+4. **Edit existing entries**: click any entry in the list to load it into the form on the right. Changing its date
+   offers two buttons: **Copy** adds a copy to the new day and leaves the original untouched, **Move** moves the entry
+   to the new day.
 5. **Duplicate an entry**: each row has a copy icon that opens a menu — duplicate to the same day, to the next working
    day, or over a date range (only working days inside the range are duplicated).
 6. **Delete an entry**: click the red trash icon on the row; a confirmation dialog is shown.
