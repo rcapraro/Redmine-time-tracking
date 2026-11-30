@@ -80,6 +80,11 @@ fun isConnectionError(e: Exception): Boolean {
             e is KtorRedmineClient.RedmineApiException && e.statusCode != 422
 }
 
+internal fun List<TimeEntry>.withSavedEntry(saved: TimeEntry, month: YearMonth): List<TimeEntry> {
+    val others = filter { it.id != saved.id }
+    return if (YearMonth(saved.date.year, saved.date.month) == month) others + saved else others
+}
+
 /**
  * Routes an exception to the appropriate UI surface:
  * - 422 validation errors → toast (short, inline-actionable).
@@ -941,20 +946,18 @@ fun App(
                                             { showErrorDialog = it }
                                         )
                                     }
-                                    val saved = try {
+                                    val savedEntry = try {
                                         if (updatedEntry.id == null) {
                                             redmineClient.createTimeEntry(updatedEntry)
                                         } else {
                                             redmineClient.updateTimeEntry(updatedEntry)
                                         }
-                                        true
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
                                         showError(e)
-                                        false
-                                    }
-                                    if (!saved) return@TimeEntryDetail
+                                        null
+                                    } ?: return@TimeEntryDetail
 
                                     val previousTotal = totalHours
                                     // A failed refresh must still clear the form: the entry is saved,
@@ -964,7 +967,6 @@ fun App(
                                             currentMonth.year,
                                             currentMonth.monthValue
                                         )
-                                        selectedDate = computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
                                         true
                                     } catch (e: CancellationException) {
                                         throw e
@@ -972,6 +974,9 @@ fun App(
                                         showError(e)
                                         false
                                     }
+                                    // Otherwise the list keeps the entry's old row, which a later save would write back.
+                                    if (!refreshed) timeEntries = timeEntries.withSavedEntry(savedEntry, currentMonth)
+                                    selectedDate = computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
                                     val message = when {
                                         updatedEntry.id == null && selectedTimeEntry != null -> Strings["entry_copied"]
                                         updatedEntry.id == null -> Strings["entry_created"]
