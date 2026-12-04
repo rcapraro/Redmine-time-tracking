@@ -251,10 +251,13 @@ Le bandeau supérieur regroupe les informations de statut et les actions globale
 4. **Modifier une saisie existante** : cliquez sur n'importe quelle saisie de la liste pour la charger dans le
    formulaire de droite. Changer de jour dans le formulaire (calendrier, -1/+1, Aujourd'hui) charge la saisie de ce
    jour, de préférence celle du même ticket, ou un formulaire vide si le jour n'en a pas ; un jour d'un autre mois fait
-   passer la liste sur ce mois. Quand le jour a des saisies, des flèches sous la date permettent de passer de l'une à
-   l'autre, et **Nouvelle saisie ce jour** ouvre un formulaire vide sur le même jour.
+   passer la liste sur ce mois. Une nouvelle saisie déjà remplie garde ses valeurs et passe simplement au jour choisi.
+   Quand le jour a des saisies, des flèches sous la date permettent de passer de l'une à l'autre, et **Nouvelle saisie
+   ce jour** ouvre un formulaire vide sur le même jour.
 5. **Dupliquer une saisie** : chaque ligne possède une icône de copie qui ouvre un menu — dupliquer pour le même jour,
-   pour le jour ouvré suivant, ou sur une plage de dates (seuls les jours ouvrés de la plage sont dupliqués).
+   pour le jour ouvré suivant, ou sur une plage de dates (seuls les jours ouvrés de la plage sont dupliqués). **Dans le
+   formulaire** remplit plutôt une nouvelle saisie avec ses valeurs, pour les ajuster et choisir le jour avant
+   d'enregistrer.
 6. **Supprimer une saisie** : cliquez sur l'icône poubelle rouge de la ligne ; une boîte de confirmation s'affiche.
 7. **Actions groupées** : cochez la case de plusieurs saisies pour faire apparaître la barre d'actions groupées
    au-dessus de la liste :

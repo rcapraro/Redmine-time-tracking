@@ -125,6 +125,8 @@ fun App(
     // Reported by the detail pane and read only from event handlers, so it never recomposes App.
     var formHasChanges by remember { mutableStateOf(false) }
     var pendingFormLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // An entry to copy into the new-entry form, until the form has applied it.
+    var formCopySource by remember { mutableStateOf<TimeEntry?>(null) }
 
     // Runs [action] once the user agrees to drop the form's unsaved edits. Without an open
     // entry, clearing the selection keeps the new-entry form as typed, so nothing is lost.
@@ -912,6 +914,12 @@ fun App(
                                             },
                                             onDelete = { entry -> deleteTimeEntry(entry) },
                                             onDuplicate = { entry, target -> duplicateTimeEntry(entry, target) },
+                                            onCopyToForm = { entry ->
+                                                leaveForm(replacesForm = true) {
+                                                    selectedTimeEntry = null
+                                                    formCopySource = entry
+                                                }
+                                            },
                                             selectedEntryIds = selectedEntryIds,
                                             onToggleSelect = { entry ->
                                                 entry.id?.let { id ->
@@ -966,7 +974,7 @@ fun App(
                                     } catch (e: Exception) {
                                         showError(e)
                                         null
-                                    } ?: return@TimeEntryDetail
+                                    } ?: return@TimeEntryDetail false
 
                                     val previousTotal = totalHours
                                     // A failed refresh must still clear the form: the entry is saved,
@@ -998,6 +1006,7 @@ fun App(
 
                                     // Trigger focus back to Date field for next entry
                                     focusRequestKey++
+                                    true
                                 },
                                 onCancel = {
                                     selectedTimeEntry = null
@@ -1016,6 +1025,8 @@ fun App(
                                 onEntrySelected = { selectedTimeEntry = it },
                                 onChangesStateChanged = { formHasChanges = it },
                                 onMonthRequested = { currentMonth = it },
+                                copySource = formCopySource,
+                                onCopyApplied = { formCopySource = null },
                                 onError = { notifier.error(it) }
                             )
                         }
@@ -1118,7 +1129,7 @@ fun App(
 fun TimeEntryDetail(
     timeEntry: TimeEntry?,
     redmineClient: RedmineClientInterface,
-    onSave: suspend (TimeEntry) -> Unit,
+    onSave: suspend (TimeEntry) -> Boolean,
     onCancel: () -> Unit = {},
     locale: Locale = Locale.getDefault(),
     configVersion: Int = 0,
@@ -1132,6 +1143,8 @@ fun TimeEntryDetail(
     onEntrySelected: (TimeEntry?) -> Unit = {},
     onChangesStateChanged: (Boolean) -> Unit = {},
     onMonthRequested: (YearMonth) -> Unit = {},
+    copySource: TimeEntry? = null,
+    onCopyApplied: () -> Unit = {},
     onError: (String) -> Unit = {}
 ) {
     // Set just before leaving an entry for a day without one: the new-entry form must open on
@@ -1171,6 +1184,12 @@ fun TimeEntryDetail(
         mutableStateOf(timeEntry?.issue)
     }
     var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
+    // projects only lists those with open issues: an entry or a copy from another project
+    // adds it, until the user picks a different one.
+    val projectChoices = remember(projects, selectedProject) {
+        val current = selectedProject
+        if (current == null || projects.any { it.id == current.id }) projects else projects + current
+    }
     var activities by remember { mutableStateOf<List<Activity>>(emptyList()) }
     var issues by remember { mutableStateOf<List<Issue>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
@@ -1193,18 +1212,21 @@ fun TimeEntryDetail(
             hasProject && hasActivity && hasHours && hasIssue && hasComments && notLoading
         }
 
-    val hasChanges = remember(timeEntry, hours, comments, selectedProject, selectedActivity, date, selectedIssue) {
-        if (timeEntry == null) {
+    // A created entry's values stay in the form for the next one: they are saved, not edits.
+    var lastCreated by remember(timeEntry) { mutableStateOf<TimeEntry?>(null) }
+    val hasChanges = remember(timeEntry, lastCreated, hours, comments, selectedProject, selectedActivity, date, selectedIssue) {
+        val baseline = timeEntry ?: lastCreated
+        if (baseline == null) {
             hours.isNotEmpty() || comments.isNotEmpty() || selectedProject != null || selectedActivity != null || selectedIssue != null
         } else {
             // A null selection is one not restored yet (its list is still loading): the
             // dropdowns cannot be cleared, so it is never an edit.
-            parsedHours != timeEntry.hours ||
-                    comments != (timeEntry.comments ?: "") ||
-                    selectedProject.let { it != null && it.id != timeEntry.project.id } ||
-                    selectedActivity.let { it != null && it.id != timeEntry.activity.id } ||
-                    date != timeEntry.date ||
-                    selectedIssue.let { it != null && it.id != timeEntry.issue.id }
+            parsedHours != baseline.hours ||
+                    comments != (baseline.comments ?: "") ||
+                    selectedProject.let { it != null && it.id != baseline.project.id } ||
+                    selectedActivity.let { it != null && it.id != baseline.activity.id } ||
+                    selectedIssue.let { it != null && it.id != baseline.issue.id } ||
+                    (timeEntry != null && date != timeEntry.date)
         }
     }
     SideEffect { onChangesStateChanged(hasChanges) }
@@ -1232,7 +1254,7 @@ fun TimeEntryDetail(
         )
         scope.launch {
             try {
-                onSave(timeEntryToSave)
+                if (onSave(timeEntryToSave)) lastCreated = timeEntryToSave
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1245,19 +1267,23 @@ fun TimeEntryDetail(
         }
     }
 
+    fun resetAndCancel() {
+        date = initialDate
+        dateTouched = false
+        hours = ""
+        comments = ""
+        selectedProject = null
+        selectedActivity = null
+        selectedIssue = null
+        lastCreated = null
+        onCancel()
+    }
+
     fun handleCancel() {
         if (hasChanges) {
             showCancelConfirmation = true
         } else {
-            // Reset all fields before canceling
-            date = initialDate
-            dateTouched = false
-            hours = ""
-            comments = ""
-            selectedProject = null
-            selectedActivity = null
-            selectedIssue = null
-            onCancel()
+            resetAndCancel()
         }
     }
 
@@ -1300,8 +1326,12 @@ fun TimeEntryDetail(
     fun selectDay(day: LocalDate) {
         if (day == date) return
         val month = YearMonth(day.year, day.month)
-        if (month == entriesMonth) {
-            switchForm(timeEntry != null || loggedEntries.any { it.date == day }) { showDay(day) }
+        if (timeEntry == null && hasChanges) {
+            // A new entry being filled in (or copied) moves to that day; the navigator lists the day's entries.
+            openNewEntry(day)
+            if (month != entriesMonth) onMonthRequested(month)
+        } else if (month == entriesMonth) {
+            switchForm(timeEntry != null) { showDay(day) }
         } else {
             switchForm(timeEntry != null) {
                 awaitedDay = day to selectedIssue?.id
@@ -1376,7 +1406,7 @@ fun TimeEntryDetail(
     LaunchedEffect(timeEntry, projects) {
         if (timeEntry != null && projects.isNotEmpty()) {
             // Always update all fields when a time entry is selected
-            selectedProject = projects.find { it.id == timeEntry.project.id }
+            selectedProject = projects.find { it.id == timeEntry.project.id } ?: timeEntry.project
             selectedIssue = timeEntry.issue
             // Note: hours and comments are already handled by remember(timeEntry) above
         } else if (timeEntry == null) {
@@ -1392,8 +1422,21 @@ fun TimeEntryDetail(
         if (timeEntry != null && activities.isNotEmpty()) {
             selectedActivity = activities.find { it.id == timeEntry.activity.id }
         } else if (timeEntry == null) {
-            selectedActivity = null
+            selectedActivity = selectedActivity?.let { current -> activities.find { it.id == current.id } }
         }
+    }
+
+    // A copy from the list fills the new-entry form once, then is handed back so that it never applies again.
+    LaunchedEffect(copySource, projects) {
+        val source = copySource ?: return@LaunchedEffect
+        if (projects.isEmpty()) return@LaunchedEffect
+        hours = source.hours.toString()
+        comments = source.comments ?: ""
+        selectedProject = projects.find { it.id == source.project.id } ?: source.project
+        selectedIssue = source.issue
+        selectedActivity = activities.find { it.id == source.activity.id } ?: source.activity
+        lastCreated = null
+        onCopyApplied()
     }
 
     pendingSwitch?.let { switch ->
@@ -1410,15 +1453,7 @@ fun TimeEntryDetail(
         DiscardChangesDialog(
             onDiscard = {
                 showCancelConfirmation = false
-                // Reset all fields before canceling
-                date = initialDate
-                dateTouched = false
-                hours = ""
-                comments = ""
-                selectedProject = null
-                selectedActivity = null
-                selectedIssue = null
-                onCancel()
+                resetAndCancel()
             },
             onDismiss = { showCancelConfirmation = false }
         )
@@ -1519,7 +1554,7 @@ fun TimeEntryDetail(
             // Project dropdown
             Column(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 SearchableDropdown(
-                    items = projects,
+                    items = projectChoices,
                     selectedItem = selectedProject,
                     onItemSelected = { project: Project ->
                         selectedProject = project

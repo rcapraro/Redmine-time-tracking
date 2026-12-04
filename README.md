@@ -235,10 +235,12 @@ The top bar groups status information and global actions:
     - **Comments** — required, max 255 characters
 4. **Edit existing entries**: click any entry in the list to load it into the form on the right. Changing the day in the
    form (calendar, -1/+1, Today) loads that day's entry, preferably the one on the same issue, or an empty form when the
-   day has none; a day in another month switches the list to that month. When the day has entries, arrows under the date
-   step through them, and **New entry on this day** opens an empty form on the same day.
+   day has none; a day in another month switches the list to that month. A new entry already filled in keeps its values
+   and simply moves to the chosen day. When the day has entries, arrows under the date step through them, and **New
+   entry on this day** opens an empty form on the same day.
 5. **Duplicate an entry**: each row has a copy icon that opens a menu — duplicate to the same day, to the next working
-   day, or over a date range (only working days inside the range are duplicated).
+   day, or over a date range (only working days inside the range are duplicated). **Into the form** fills a new entry
+   with its values instead, so you can adjust them and pick the day before saving.
 6. **Delete an entry**: click the red trash icon on the row; a confirmation dialog is shown.
 7. **Bulk actions**: tick the checkbox on several entries to reveal the bulk action bar above the list:
     - **Edit** — open the bulk edit dialog and toggle which fields (project, activity, issue, hours, comment) to apply

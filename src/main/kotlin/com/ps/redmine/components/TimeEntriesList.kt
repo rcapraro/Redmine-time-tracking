@@ -109,6 +109,7 @@ fun TimeEntriesList(
     onTimeEntrySelected: (TimeEntry) -> Unit,
     onDelete: (TimeEntry) -> Unit,
     onDuplicate: (TimeEntry, DuplicateTarget) -> Unit,
+    onCopyToForm: (TimeEntry) -> Unit = {},
     selectedEntryIds: Set<Int> = emptySet(),
     onToggleSelect: (TimeEntry) -> Unit = {},
     deletingEntryId: Int? = null,
@@ -196,6 +197,7 @@ fun TimeEntriesList(
                         onDuplicateSameDay = { onDuplicate(entry, DuplicateTarget.SameDay) },
                         onDuplicateNextDay = { onDuplicate(entry, DuplicateTarget.NextDay) },
                         onDuplicateRange = { rangeDuplicateEntry = entry },
+                        onCopyToForm = { onCopyToForm(entry) },
                         isLoading = entry.id == deletingEntryId,
                         modifier = Modifier.animateItem()
                     )
@@ -512,6 +514,7 @@ fun TimeEntryItem(
     onDuplicateSameDay: () -> Unit,
     onDuplicateNextDay: () -> Unit,
     onDuplicateRange: () -> Unit,
+    onCopyToForm: () -> Unit = {},
     isLoading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -656,6 +659,14 @@ fun TimeEntryItem(
                         onClick = {
                             duplicateMenuExpanded = false
                             onDuplicateRange()
+                        },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(Strings["duplicate_to_form"]) },
+                        onClick = {
+                            duplicateMenuExpanded = false
+                            onCopyToForm()
                         },
                     )
                 }
