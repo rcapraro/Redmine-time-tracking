@@ -255,7 +255,11 @@ Le bandeau supérieur regroupe les informations de statut et les actions globale
    jour, de préférence celle du même ticket, ou un formulaire vide si le jour n'en a pas ; un jour d'un autre mois fait
    passer la liste sur ce mois. Une nouvelle saisie déjà remplie garde ses valeurs et passe simplement au jour choisi.
    Quand le jour a des saisies, des flèches sous la date permettent de passer de l'une à l'autre, et **Nouvelle saisie
-   ce jour** ouvre un formulaire vide sur le même jour.
+   ce jour** ouvre un formulaire vide sur le même jour ; une nouvelle saisie est impossible sur un jour déjà complet.
+   Dans le formulaire de création, **Reprendre** (par exemple « Reprendre jeu. 3 · 7,5 h ») recopie sur le jour affiché
+   les saisies du dernier jour travaillé, absences Lucca exclues, dans la limite de ce qui reste sur ce jour ouvré et sans
+   recopier celles qu'il contient déjà, puis ouvre la première copie. Le dernier jour travaillé n'est cherché que dans
+   le mois affiché : Reprendre n'est donc pas proposé le premier jour ouvré d'un mois.
 5. **Dupliquer une saisie** : chaque ligne possède une icône de copie qui ouvre un menu — dupliquer pour le même jour,
    pour le jour ouvré suivant, ou sur une plage de dates (seuls les jours ouvrés de la plage sont dupliqués). **Dans le
    formulaire** remplit plutôt une nouvelle saisie avec ses valeurs, pour les ajuster et choisir le jour avant
@@ -267,8 +271,9 @@ Le bandeau supérieur regroupe les informations de statut et les actions globale
       activité, ticket, heures, commentaire) appliquer à toutes les saisies sélectionnées.
     - **Supprimer** — supprime toutes les saisies sélectionnées après confirmation.
     - **Fermer** (X) — vide la sélection courante.
-8. **Sauvegarder les modifications** : utilisez Ctrl/Cmd+S ou cliquez sur le bouton Enregistrer. Le formulaire passe
-   ensuite au premier jour incomplet du mois, en gardant ticket, activité et commentaire pour enchaîner.
+8. **Sauvegarder les modifications** : utilisez Ctrl/Cmd+S ou cliquez sur le bouton Enregistrer. Une saisie créée
+   s'ouvre ensuite dans le formulaire, telle que Redmine l'a gardée ; après une modification, le formulaire passe au
+   premier jour incomplet du mois.
 9. **Annuler les modifications** : appuyez sur Échap ou cliquez sur Annuler.
 
 ### Absences Lucca

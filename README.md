@@ -238,7 +238,11 @@ The top bar groups status information and global actions:
    form (calendar, -1/+1, Today) loads that day's entry, preferably the one on the same issue, or an empty form when the
    day has none; a day in another month switches the list to that month. A new entry already filled in keeps its values
    and simply moves to the chosen day. When the day has entries, arrows under the date step through them, and **New
-   entry on this day** opens an empty form on the same day.
+   entry on this day** opens an empty form on the same day; a new entry cannot be added to a day that is already full.
+   In the create form, **Repeat** (for example "Repeat Thu 3 · 7.5 h") copies the entries of the last working day with
+   work logged, Lucca absences excluded, onto the working day shown, up to what is left of it and skipping those it
+   already holds, then opens the first copy. The last working day is looked for in the month shown only, so Repeat is
+   not offered on the first working day of a month.
 5. **Duplicate an entry**: each row has a copy icon that opens a menu — duplicate to the same day, to the next working
    day, or over a date range (only working days inside the range are duplicated). **Into the form** fills a new entry
    with its values instead, so you can adjust them and pick the day before saving.
@@ -248,8 +252,8 @@ The top bar groups status information and global actions:
       to all selected entries.
     - **Delete** — delete every selected entry after confirmation.
     - **Close** (X) — clear the current selection.
-8. **Save changes**: use Ctrl/Cmd+S or click the Save button. The form then moves to the first incomplete day of the
-   month, keeping the issue, activity, and comment so you can log the next entry.
+8. **Save changes**: use Ctrl/Cmd+S or click the Save button. A created entry then opens in the form, as Redmine
+   kept it; after an update, the form moves to the first incomplete day of the month.
 9. **Cancel changes**: press Escape or click Cancel.
 
 ### Lucca Absences

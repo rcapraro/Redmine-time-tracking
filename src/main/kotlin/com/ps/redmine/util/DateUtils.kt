@@ -31,7 +31,7 @@ fun lengthOfMonth(year: Int, month: Int): Int {
     return lastOfThis.day
 }
 
-private fun LocalDate.isBusinessDay(nonWorkingIsoDays: Set<Int>): Boolean =
+fun LocalDate.isBusinessDay(nonWorkingIsoDays: Set<Int> = emptySet()): Boolean =
     !isWeekend() && dayOfWeek.isoDayNumber !in nonWorkingIsoDays
 
 /**

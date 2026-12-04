@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -42,6 +43,7 @@ import com.ps.redmine.api.RedmineClientInterface
 import com.ps.redmine.components.*
 import com.ps.redmine.config.ConfigurationManager
 import com.ps.redmine.di.appModule
+import com.ps.redmine.lucca.AbsenceTargetStore
 import com.ps.redmine.lucca.JcefRuntime
 import com.ps.redmine.lucca.LuccaClient
 import com.ps.redmine.model.*
@@ -127,6 +129,12 @@ fun App(
     var pendingFormLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
     // An entry to copy into the new-entry form, until the form has applied it.
     var formCopySource by remember { mutableStateOf<TimeEntry?>(null) }
+    var isCopyingDay by remember { mutableStateOf(false) }
+    // The absences dialog is where their issues are mapped: re-read once it closes.
+    var absenceMappingVersion by remember { mutableStateOf(0) }
+    val absenceIssueIds = remember(absenceMappingVersion) {
+        AbsenceTargetStore.load().values.map { it.issueId }.toSet()
+    }
 
     // Runs [action] once the user agrees to drop the form's unsaved edits. Without an open
     // entry, clearing the selection keeps the new-entry form as typed, so nothing is lost.
@@ -288,7 +296,7 @@ fun App(
             val iso = d.dayOfWeek.isoDayNumber
             if (iso in 1..5 && !excludedIsoDays.contains(iso)) {
                 if (firstWorkingDay == null) firstWorkingDay = d
-                if (entries.sumOfHours { if (it.date == d) it.hours else Hours.ZERO } < dailyHours) {
+                if (!WorkHours.isDayFull(entries.sumOfHours { if (it.date == d) it.hours else Hours.ZERO }, dailyHours)) {
                     return d
                 }
             }
@@ -366,6 +374,64 @@ fun App(
         }
     }
 
+    fun copyDay(copy: DayCopy) {
+        if (isCopyingDay) return
+        isCopyingDay = true
+        val showError: (Exception) -> Unit = { e ->
+            handleException(e, notifier, { errorDialogMessage = it }, { errorDialogDetails = it }, { showErrorDialog = it })
+        }
+        val target = copy.entries.first().date
+        val month = YearMonth(target.year, target.month)
+        scope.launch {
+            try {
+                val previousTotal = totalHours
+                val created = mutableListOf<TimeEntry>()
+                var failure: Exception? = null
+                // One after the other: the copies were sized together to fit what is left of the day.
+                for (entry in copy.entries) {
+                    try {
+                        created += redmineClient.createTimeEntry(entry)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = failure ?: e
+                        // A copy Redmine refuses (a closed issue, say) must not keep the others out.
+                        if (isConnectionError(e)) break
+                    }
+                }
+                if (created.isNotEmpty()) {
+                    notifier.success(
+                        if (created.size == 1) Strings["entry_created"]
+                        else Strings["duplicate_entries_created"].format(created.size)
+                    )
+                }
+                failure?.let(showError)
+                // Another month shown meanwhile has its own load: its list and day are left alone.
+                if (currentMonth != month) return@launch
+
+                val refreshed = try {
+                    timeEntries = redmineClient.getTimeEntriesForMonth(month.year, month.monthValue)
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    showError(e)
+                    false
+                }
+                // Otherwise the list misses the copies, and the button would offer them again.
+                if (!refreshed) timeEntries = created.fold(timeEntries) { entries, entry -> entries.withSavedEntry(entry, month) }
+                // The form stays on the day just filled and opens its first copy, unless an entry is being typed.
+                selectedDate = target
+                // Only a refreshed row holds the hours Redmine kept once it capped the day.
+                val firstCopy = created.firstOrNull()?.takeIf { refreshed }?.let { first -> timeEntries.firstOrNull { it.id == first.id } }
+                if (firstCopy != null && selectedTimeEntry == null && !formHasChanges) selectedTimeEntry = firstCopy
+                if (refreshed) celebrateIfMonthJustCompleted(previousTotal)
+            } finally {
+                isCopyingDay = false
+            }
+        }
+    }
+
     fun duplicateTimeEntry(timeEntry: TimeEntry, target: DuplicateTarget) {
         val dates = resolveDuplicateDates(timeEntry, target)
         if (dates.isEmpty()) {
@@ -426,7 +492,7 @@ fun App(
                 } finally {
                     // Always refresh the list and clear selection
                     loadTimeEntries(currentMonth)
-                    selectedTimeEntry = null
+                    if (selectedTimeEntry?.id == timeEntry.id) selectedTimeEntry = null
                     deletingEntryId = null
                 }
             }
@@ -440,7 +506,7 @@ fun App(
         // sees the result while the network calls are still in flight.
         timeEntries = timeEntries.filter { it.id !in ids }
         selectedEntryIds = emptySet()
-        selectedTimeEntry = null
+        if (selectedTimeEntry?.id in ids) selectedTimeEntry = null
         scope.launch {
             try {
                 coroutineScope {
@@ -641,7 +707,10 @@ fun App(
                 locale = currentLocale,
                 impersonatedUser = impersonatedUser,
                 onTimeEntriesChanged = { loadTimeEntries(currentMonth) },
-                onDismiss = { showAbsencesDialog = false },
+                onDismiss = {
+                    showAbsencesDialog = false
+                    absenceMappingVersion++
+                },
             )
         }
 
@@ -976,7 +1045,7 @@ fun App(
                                     } catch (e: Exception) {
                                         showError(e)
                                         null
-                                    } ?: return@TimeEntryDetail false
+                                    } ?: return@TimeEntryDetail
 
                                     val previousTotal = totalHours
                                     // A failed refresh must still clear the form: the entry is saved,
@@ -995,12 +1064,19 @@ fun App(
                                     }
                                     // Otherwise the list keeps the entry's old row, which a later save would write back.
                                     if (!refreshed) timeEntries = timeEntries.withSavedEntry(savedEntry, currentMonth)
-                                    selectedDate = computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
+                                    // Only a refreshed row holds the hours Redmine kept once it capped the day.
+                                    val createdEntry = if (updatedEntry.id == null && refreshed) {
+                                        timeEntries.firstOrNull { it.id == savedEntry.id }
+                                    } else {
+                                        null
+                                    }
+                                    selectedDate = createdEntry?.date
+                                        ?: computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
                                     val message = if (updatedEntry.id == null)
                                         Strings["entry_created"]
                                     else
                                         Strings["entry_updated"]
-                                    selectedTimeEntry = null
+                                    selectedTimeEntry = createdEntry
                                     notifier.success(message)
 
                                     // Fire confetti when this save flips the month from incomplete to complete
@@ -1008,7 +1084,6 @@ fun App(
 
                                     // Trigger focus back to Date field for next entry
                                     focusRequestKey++
-                                    true
                                 },
                                 onCancel = {
                                     selectedTimeEntry = null
@@ -1021,10 +1096,10 @@ fun App(
                                 isGlobalLoading = isGlobalLoading,
                                 focusRequestKey = focusRequestKey,
                                 initialDate = selectedDate,
-                                loggedEntries = timeEntries,
+                                loggedEntries = if (entriesUser == impersonatedUser) timeEntries else emptyList(),
                                 dailyHours = dailyHours,
                                 nonWorkingIsoDays = nonWorkingIsoDays,
-                                entriesMonth = entriesMonth,
+                                entriesMonth = entriesMonth.takeIf { entriesUser == impersonatedUser },
                                 onEntrySelected = { selectedTimeEntry = it },
                                 onChangesStateChanged = { formHasChanges = it },
                                 onMonthRequested = { month ->
@@ -1032,6 +1107,9 @@ fun App(
                                 },
                                 copySource = formCopySource,
                                 onCopyApplied = { formCopySource = null },
+                                isCopyingDay = isCopyingDay,
+                                absenceIssueIds = absenceIssueIds,
+                                onCopyDay = { copyDay(it) },
                                 onError = { notifier.error(it) }
                             )
                         }
@@ -1134,7 +1212,7 @@ fun App(
 fun TimeEntryDetail(
     timeEntry: TimeEntry?,
     redmineClient: RedmineClientInterface,
-    onSave: suspend (TimeEntry) -> Boolean,
+    onSave: suspend (TimeEntry) -> Unit,
     onCancel: () -> Unit = {},
     locale: Locale = Locale.getDefault(),
     configVersion: Int = 0,
@@ -1151,6 +1229,9 @@ fun TimeEntryDetail(
     onMonthRequested: (YearMonth) -> Unit = {},
     copySource: TimeEntry? = null,
     onCopyApplied: () -> Unit = {},
+    isCopyingDay: Boolean = false,
+    absenceIssueIds: Set<Int> = emptySet(),
+    onCopyDay: (DayCopy) -> Unit = {},
     onError: (String) -> Unit = {}
 ) {
     // Set just before leaving an entry for a day without one: the new-entry form must open on
@@ -1206,9 +1287,19 @@ fun TimeEntryDetail(
 
     val scope = rememberCoroutineScope()
 
+    // Outside the loaded month the day's entries, and so its room, are unknown.
+    val dayIsLoaded = YearMonth(date.year, date.month) == entriesMonth
+    val dayEntries = loggedEntries.filter { it.date == date }
+    // Redmine keeps nothing of an entry added to a full day, so no new one is offered there.
+    val dayIsFull = dayIsLoaded && WorkHours.isDayFull(dayEntries.sumOfHours { it.hours }, dailyHours)
+    val lastDayCopy = remember(date, loggedEntries, entriesMonth, absenceIssueIds, nonWorkingIsoDays, dailyHours) {
+        if (!dayIsLoaded) null
+        else planDayCopy(date, loggedEntries, absenceIssueIds, nonWorkingIsoDays, dailyHours)
+    }
+
     // Check if the form is valid and not in a loading state
     val isValid =
-        remember(selectedProject, selectedActivity, hours, dailyHours, selectedIssue, comments, isLoading, isGlobalLoading) {
+        remember(selectedProject, selectedActivity, hours, dailyHours, selectedIssue, comments, isLoading, isGlobalLoading, timeEntry, dayIsFull, isCopyingDay) {
             val hasProject = selectedProject != null
             val hasActivity = selectedActivity != null
             val hasHours = parsedHours != null && parsedHours > Hours.ZERO && parsedHours <= dailyHours
@@ -1216,29 +1307,28 @@ fun TimeEntryDetail(
             val hasComments = comments.isNotEmpty()
             val notLoading = !isLoading && !isGlobalLoading
 
-            hasProject && hasActivity && hasHours && hasIssue && hasComments && notLoading
+            val roomForNewEntry = timeEntry != null || !dayIsFull
+
+            hasProject && hasActivity && hasHours && hasIssue && hasComments && notLoading && roomForNewEntry && !isCopyingDay
         }
 
-    // A created entry's values stay in the form for the next one: they are saved, not edits.
-    var lastCreated by remember(timeEntry) { mutableStateOf<TimeEntry?>(null) }
-    val hasChanges = remember(timeEntry, lastCreated, hours, comments, selectedProject, selectedActivity, date, selectedIssue) {
-        val baseline = timeEntry ?: lastCreated
-        if (baseline == null) {
+    val hasChanges = remember(timeEntry, hours, comments, selectedProject, selectedActivity, date, selectedIssue) {
+        if (timeEntry == null) {
             hours.isNotEmpty() || comments.isNotEmpty() || selectedProject != null || selectedActivity != null || selectedIssue != null
         } else {
             // A null selection is one not restored yet (its list is still loading): the
             // dropdowns cannot be cleared, so it is never an edit.
             // The field shows hours rounded to two decimals: 1h20 (1.3333 h) reads back as 1.33.
-            parsedHours != Hours.parse(baseline.hours.toString()) ||
-                    comments != (baseline.comments ?: "") ||
-                    selectedProject.let { it != null && it.id != baseline.project.id } ||
-                    selectedActivity.let { it != null && it.id != baseline.activity.id } ||
-                    selectedIssue.let { it != null && it.id != baseline.issue.id } ||
-                    (timeEntry != null && date != timeEntry.date)
+            parsedHours != Hours.parse(timeEntry.hours.toString()) ||
+                    comments != (timeEntry.comments ?: "") ||
+                    selectedProject.let { it != null && it.id != timeEntry.project.id } ||
+                    selectedActivity.let { it != null && it.id != timeEntry.activity.id } ||
+                    selectedIssue.let { it != null && it.id != timeEntry.issue.id } ||
+                    date != timeEntry.date
         }
     }
     SideEffect { onChangesStateChanged(hasChanges) }
-    val isFilledNewEntry = timeEntry == null && (hasChanges || lastCreated != null)
+    val isFilledNewEntry = timeEntry == null && hasChanges
     // An untouched new-entry form flags no missing field: nothing has been left out yet.
     val showMissingFields = timeEntry != null || hasChanges
 
@@ -1265,7 +1355,7 @@ fun TimeEntryDetail(
         )
         scope.launch {
             try {
-                if (onSave(timeEntryToSave)) lastCreated = timeEntryToSave
+                onSave(timeEntryToSave)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1286,7 +1376,6 @@ fun TimeEntryDetail(
         selectedProject = null
         selectedActivity = null
         selectedIssue = null
-        lastCreated = null
         onCancel()
     }
 
@@ -1353,9 +1442,8 @@ fun TimeEntryDetail(
     }
 
     // The day's entries in list order, followed by a new entry on that day.
-    val dayEntries = loggedEntries.filter { it.date == date }
     val dayPosition = if (timeEntry == null) {
-        dayEntries.size
+        dayEntries.size.takeIf { dayIsLoaded }
     } else {
         dayEntries.indexOfFirst { it.id == timeEntry.id }.takeIf { it >= 0 }
     }
@@ -1452,7 +1540,6 @@ fun TimeEntryDetail(
         selectedProject = projects.find { it.id == source.project.id } ?: source.project
         selectedIssue = source.issue
         selectedActivity = activities.find { it.id == source.activity.id } ?: source.activity
-        lastCreated = null
         onCopyApplied()
     }
 
@@ -1558,13 +1645,20 @@ fun TimeEntryDetail(
                 }
             }
 
-            if (dayEntries.isNotEmpty() && dayPosition != null) {
+            if (dayPosition != null) {
                 DayEntriesNavigator(
                     position = dayPosition,
                     count = dayEntries.size,
+                    canAddEntry = !dayIsFull,
                     enabled = !isLoading && !isSaving && !isGlobalLoading,
                     onPosition = { showDayPosition(it) },
+                    dayCopy = lastDayCopy,
+                    copyEnabled = !isLoading && !isSaving && !isGlobalLoading && !isCopyingDay,
+                    onCopyDay = { lastDayCopy?.let(onCopyDay) },
+                    locale = locale,
                 )
+            } else {
+                Spacer(modifier = Modifier.height(ButtonDefaults.MinHeight))
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -1753,6 +1847,13 @@ fun TimeEntryDetail(
                         modifier = Modifier.padding(start = 16.dp, top = 4.dp)
                     )
 
+                    timeEntry == null && dayIsFull -> Text(
+                        text = Strings["day_full_no_new_entry"],
+                        color = Tone.Warning.contentColor(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                    )
+
                     parsedHours != null && keptHours != null && keptHours < parsedHours -> Text(
                         text = if (keptHours == Hours.ZERO) {
                             Strings["hours_day_full"]
@@ -1885,48 +1986,59 @@ private fun DiscardChangesDialog(onDiscard: () -> Unit, onDismiss: () -> Unit) {
 private fun DayEntriesNavigator(
     position: Int,
     count: Int,
+    canAddEntry: Boolean,
     enabled: Boolean,
     onPosition: (Int) -> Unit,
+    dayCopy: DayCopy?,
+    copyEnabled: Boolean,
+    onCopyDay: () -> Unit,
+    locale: Locale,
 ) {
     val isNew = position == count
+    // Fixed to the button's height so that the form below never moves when the button hides.
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(ButtonDefaults.MinHeight),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(
-            onClick = { onPosition(position - 1) },
-            enabled = enabled && position > 0,
-            modifier = Modifier.size(32.dp)
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = Strings["previous_day_entry"],
-                modifier = Modifier.size(20.dp),
+        // The label alone gives way to the button: only it is weighted in this group.
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { onPosition(position - 1) },
+                enabled = enabled && position > 0,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = Strings["previous_day_entry"],
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = when {
+                    count == 0 -> Strings["day_no_entries"]
+                    isNew -> Strings["day_new_entry_position"].format(count)
+                    else -> Strings["day_entry_position"].format(position + 1, count)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
+            IconButton(
+                onClick = { onPosition(position + 1) },
+                enabled = enabled && position < count - 1,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = Strings["next_day_entry"],
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
-        Text(
-            text = if (isNew) {
-                Strings["day_new_entry_position"].format(count)
-            } else {
-                Strings["day_entry_position"].format(position + 1, count)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        IconButton(
-            onClick = { onPosition(position + 1) },
-            enabled = enabled && !isNew,
-            modifier = Modifier.size(32.dp)
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = Strings["next_day_entry"],
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Spacer(modifier = Modifier.weight(1f))
         if (!isNew) {
-            TextButton(onClick = { onPosition(count) }, enabled = enabled) {
+            TextButton(onClick = { onPosition(count) }, enabled = enabled && canAddEntry) {
                 Icon(
                     imageVector = Icons.Filled.Add,
                     contentDescription = null,
@@ -1935,6 +2047,53 @@ private fun DayEntriesNavigator(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(Strings["new_entry_same_day"])
             }
+        } else if (dayCopy != null) {
+            CopyLastDayButton(dayCopy, enabled = copyEnabled, onClick = onCopyDay, locale = locale)
+        }
+    }
+}
+
+@Composable
+private fun CopyLastDayButton(copy: DayCopy, enabled: Boolean, onClick: () -> Unit, locale: Locale) {
+    val source = copy.sourceDate
+    val hours = formatHours(copy.hours, locale)
+    val tooltip = if (copy.entries.size == 1) {
+        Strings["copy_last_day_tooltip_one"].format(DateFormatter.formatFull(source, locale), hours)
+    } else {
+        Strings["copy_last_day_tooltip_many"].format(DateFormatter.formatFull(source, locale), copy.entries.size, hours)
+    }
+    TooltipArea(
+        tooltip = {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = MaterialTheme.shapes.small,
+                tonalElevation = 2.dp,
+                shadowElevation = 4.dp,
+            ) {
+                Text(
+                    text = tooltip,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        },
+        delayMillis = 500,
+    ) {
+        TextButton(onClick = onClick, enabled = enabled) {
+            Icon(
+                imageVector = Icons.Filled.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                Strings["copy_last_day"].format(
+                    "${LocaleNames.weekdayName(source.dayOfWeek.isoDayNumber, locale, full = false)} ${source.day}",
+                    hours,
+                ),
+                maxLines = 1,
+            )
         }
     }
 }

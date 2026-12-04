@@ -26,4 +26,8 @@ object WorkHours {
      */
     fun hoursKept(hours: Hours, otherHours: Hours, dailyHours: Hours): Hours =
         minOf(hours, (dailyHours - otherHours).coerceAtLeast(Hours.ZERO))
+
+    /** Whether a day holding [logged] takes no new entry: less than the 0.01 h the hours field can hold is left. */
+    fun isDayFull(logged: Hours, dailyHours: Hours): Boolean =
+        (dailyHours - logged).roundedDownToHundredths() <= Hours.ZERO
 }
