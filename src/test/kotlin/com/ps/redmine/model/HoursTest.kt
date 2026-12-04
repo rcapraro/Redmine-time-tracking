@@ -50,6 +50,15 @@ class HoursTest {
     }
 
     @Test
+    fun `hours rounded down to hundredths never exceed the original`() {
+        val fortyMinutes = Hours.of((2f / 3).toDouble())
+
+        assertEquals("0.67", fortyMinutes.format(Locale.US))
+        assertEquals(Hours.of(0.66), fortyMinutes.roundedDownToHundredths())
+        assertEquals(Hours.of(3.75), Hours.of(3.75).roundedDownToHundredths())
+    }
+
+    @Test
     fun `hours sent to Redmine keep their two decimals`() {
         assertEquals(3.75f, Hours.of(3.75).toFloat())
         assertEquals(3.7f, Hours.of(3.7).toFloat())

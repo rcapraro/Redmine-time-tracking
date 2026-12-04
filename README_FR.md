@@ -240,15 +240,19 @@ Le bandeau supérieur regroupe les informations de statut et les actions globale
    la saisie courante (ou changez de jour) pour afficher le formulaire de création, puis remplissez :
     - **Date** — choisir une date avec l'icône calendrier, ou utiliser les boutons `-1 / +1 jour` (jours ouvrés)
     - **Heures** — nombre d'heures travaillées, avec deux décimales au plus (`3.75` ou `3,75`). Le bouton « Journée
-      complète » le remplit avec vos heures du jour. Redmine plafonne chaque journée à ces heures : si la saisie les
-      dépasse, le formulaire indique combien d'heures seront réellement gardées.
+      complète » le remplit avec vos heures du jour ; quand le jour a déjà d'autres saisies, il devient « Reste du
+      jour » et remplit ce qui reste, et le formulaire indique combien d'heures ces autres saisies comptent. Redmine
+      plafonne chaque journée à ces heures : si la saisie les dépasse, le formulaire indique combien d'heures seront
+      réellement gardées.
     - **Projet** — menu déroulant recherchable
     - **Ticket** — menu déroulant recherchable filtré par le projet sélectionné
     - **Activité** — menu déroulant recherchable
     - **Commentaires** — obligatoires, 255 caractères max
 4. **Modifier une saisie existante** : cliquez sur n'importe quelle saisie de la liste pour la charger dans le
-   formulaire de droite. Changer sa date propose deux boutons : **Copier** ajoute une copie au nouveau
-   jour sans toucher à l'originale, **Déplacer** déplace la saisie au nouveau jour.
+   formulaire de droite. Changer de jour dans le formulaire (calendrier, -1/+1, Aujourd'hui) charge la saisie de ce
+   jour, de préférence celle du même ticket, ou un formulaire vide si le jour n'en a pas ; un jour d'un autre mois fait
+   passer la liste sur ce mois. Quand le jour a des saisies, des flèches sous la date permettent de passer de l'une à
+   l'autre, et **Nouvelle saisie ce jour** ouvre un formulaire vide sur le même jour.
 5. **Dupliquer une saisie** : chaque ligne possède une icône de copie qui ouvre un menu — dupliquer pour le même jour,
    pour le jour ouvré suivant, ou sur une plage de dates (seuls les jours ouvrés de la plage sont dupliqués).
 6. **Supprimer une saisie** : cliquez sur l'icône poubelle rouge de la ligne ; une boîte de confirmation s'affiche.

@@ -29,6 +29,9 @@ value class Hours private constructor(private val seconds: Int) : Comparable<Hou
     fun toBigDecimal(): BigDecimal =
         BigDecimal.valueOf(seconds.toLong()).divide(BigDecimal.valueOf(SECONDS_PER_HOUR), 2, RoundingMode.HALF_UP)
 
+    /** The most hours the two-decimal input can hold without exceeding these: 0.01 h is 36 s. */
+    fun roundedDownToHundredths(): Hours = Hours(seconds - seconds % SECONDS_PER_HUNDREDTH)
+
     /** Exactly 100 when these hours equal [target]: both are whole numbers of seconds. */
     fun percentOf(target: Hours): Float = (seconds * 100.0 / target.seconds).toFloat()
 
@@ -40,6 +43,7 @@ value class Hours private constructor(private val seconds: Int) : Comparable<Hou
 
     companion object {
         private const val SECONDS_PER_HOUR = 3600L
+        private const val SECONDS_PER_HUNDREDTH = 36
 
         val ZERO = Hours(0)
 

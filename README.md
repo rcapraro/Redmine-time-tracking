@@ -226,15 +226,17 @@ The top bar groups status information and global actions:
    show the create form, then fill in:
     - **Date** — pick a date with the calendar icon, or use the `-1 / +1 day` business-day buttons
     - **Hours** — number of hours worked, with at most two decimals (`3.75` or `3,75`). The "Full Day" button fills it
-      with your daily hours. Redmine caps each day at those hours: when an entry would go past them, the form shows how
-      many hours will actually be kept.
+      with your daily hours; when the day already has other entries it becomes "Rest of Day" and fills in what is left,
+      and the form shows how many hours those other entries hold. Redmine caps each day at those hours: when an entry
+      would go past them, the form shows how many hours will actually be kept.
     - **Project** — searchable dropdown
     - **Issue** — searchable dropdown filtered by the selected project
     - **Activity** — searchable dropdown
     - **Comments** — required, max 255 characters
-4. **Edit existing entries**: click any entry in the list to load it into the form on the right. Changing its date
-   offers two buttons: **Copy** adds a copy to the new day and leaves the original untouched, **Move** moves the entry
-   to the new day.
+4. **Edit existing entries**: click any entry in the list to load it into the form on the right. Changing the day in the
+   form (calendar, -1/+1, Today) loads that day's entry, preferably the one on the same issue, or an empty form when the
+   day has none; a day in another month switches the list to that month. When the day has entries, arrows under the date
+   step through them, and **New entry on this day** opens an empty form on the same day.
 5. **Duplicate an entry**: each row has a copy icon that opens a menu — duplicate to the same day, to the next working
    day, or over a date range (only working days inside the range are duplicated).
 6. **Delete an entry**: click the red trash icon on the row; a confirmation dialog is shown.

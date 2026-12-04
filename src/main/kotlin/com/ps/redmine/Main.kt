@@ -122,6 +122,15 @@ fun App(
     val luccaClient: LuccaClient = koinInject()
 
     var selectedTimeEntry by remember { mutableStateOf<TimeEntry?>(null) }
+    // Reported by the detail pane and read only from event handlers, so it never recomposes App.
+    var formHasChanges by remember { mutableStateOf(false) }
+    var pendingFormLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    // Runs [action] once the user agrees to drop the form's unsaved edits. Without an open
+    // entry, clearing the selection keeps the new-entry form as typed, so nothing is lost.
+    fun leaveForm(replacesForm: Boolean = selectedTimeEntry != null, action: () -> Unit) {
+        if (replacesForm && formHasChanges) pendingFormLeave = action else action()
+    }
     var timeEntries by remember { mutableStateOf<List<TimeEntry>>(emptyList()) }
     var entriesMonth by remember { mutableStateOf<YearMonth?>(null) }
     var entriesUser by remember { mutableStateOf<User?>(null) }
@@ -219,6 +228,15 @@ fun App(
     }
 
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
+    // Bumped after a save, a cancel or a month change from the list: the form's date then
+    // follows selectedDate again, and the Date field takes the focus.
+    var focusRequestKey by remember { mutableStateOf(0) }
+
+    fun showMonth(month: YearMonth) = leaveForm {
+        selectedTimeEntry = null
+        currentMonth = month
+        focusRequestKey++
+    }
     val totalHours = remember(timeEntries) { timeEntries.sumOfHours { it.hours } }
 
     // Working-day arithmetic for the current month — lifted so onSave can detect a completion transition.
@@ -517,20 +535,9 @@ fun App(
         val callback: (KeyShortcut) -> Unit = { shortcut ->
             when (shortcut) {
                 // Navigation shortcuts
-                KeyShortcut.PreviousMonth -> {
-                    selectedTimeEntry = null
-                    currentMonth = currentMonth.minusMonths(1)
-                }
-
-                KeyShortcut.NextMonth -> {
-                    selectedTimeEntry = null
-                    currentMonth = currentMonth.plusMonths(1)
-                }
-
-                KeyShortcut.CurrentMonth -> {
-                    selectedTimeEntry = null
-                    currentMonth = YearMonth.now()
-                }
+                KeyShortcut.PreviousMonth -> showMonth(currentMonth.minusMonths(1))
+                KeyShortcut.NextMonth -> showMonth(currentMonth.plusMonths(1))
+                KeyShortcut.CurrentMonth -> showMonth(YearMonth.now())
                 // Save/Cancel shortcuts - only handle if TimeEntryDetail is open
                 KeyShortcut.Save,
                 KeyShortcut.Cancel -> {
@@ -612,6 +619,16 @@ fun App(
             }
         }
 
+        pendingFormLeave?.let { leave ->
+            DiscardChangesDialog(
+                onDiscard = {
+                    pendingFormLeave = null
+                    leave()
+                },
+                onDismiss = { pendingFormLeave = null }
+            )
+        }
+
         if (showAbsencesDialog) {
             AbsencesDialog(
                 luccaClient = luccaClient,
@@ -647,7 +664,7 @@ fun App(
                         currentUser = currentUser,
                         impersonatedUser = impersonatedUser,
                         allUsers = allUsers,
-                        onImpersonate = { target -> impersonatedUser = target },
+                        onImpersonate = { target -> leaveForm { impersonatedUser = target } },
                         locale = currentLocale,
                         languageKey = currentLanguage,
                     )
@@ -705,10 +722,7 @@ fun App(
                                     ) {
                                         IconButton(
                                             onClick = {
-                                                if (!isLoading && !isGlobalLoading) {
-                                                    currentMonth = currentMonth.minusMonths(1)
-                                                    selectedTimeEntry = null
-                                                }
+                                                if (!isLoading && !isGlobalLoading) showMonth(currentMonth.minusMonths(1))
                                             },
                                             modifier = Modifier
                                                 .size(32.dp)
@@ -745,10 +759,7 @@ fun App(
                                         }
                                         IconButton(
                                             onClick = {
-                                                if (!isLoading && !isGlobalLoading) {
-                                                    currentMonth = currentMonth.plusMonths(1)
-                                                    selectedTimeEntry = null
-                                                }
+                                                if (!isLoading && !isGlobalLoading) showMonth(currentMonth.plusMonths(1))
                                             },
                                             modifier = Modifier
                                                 .size(32.dp)
@@ -765,10 +776,7 @@ fun App(
                                     key(currentLanguage) {
                                         TextButton(
                                             onClick = {
-                                                if (!isLoading && !isGlobalLoading) {
-                                                    currentMonth = YearMonth.now()
-                                                    selectedTimeEntry = null
-                                                }
+                                                if (!isLoading && !isGlobalLoading) showMonth(YearMonth.now())
                                             },
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                             modifier = Modifier
@@ -897,7 +905,11 @@ fun App(
                                         TimeEntriesList(
                                             timeEntries = timeEntries,
                                             selectedTimeEntry = selectedTimeEntry,
-                                            onTimeEntrySelected = { selectedTimeEntry = it },
+                                            onTimeEntrySelected = { entry ->
+                                                if (entry != selectedTimeEntry) {
+                                                    leaveForm(replacesForm = true) { selectedTimeEntry = entry }
+                                                }
+                                            },
                                             onDelete = { entry -> deleteTimeEntry(entry) },
                                             onDuplicate = { entry, target -> duplicateTimeEntry(entry, target) },
                                             selectedEntryIds = selectedEntryIds,
@@ -930,9 +942,6 @@ fun App(
                     ) {
                         // Use key parameter to force recomposition when language changes
                         key(currentLanguage) {
-                            // Manage focus reset to Date field after save/cancel
-                            var focusRequestKey by remember { mutableStateOf(0) }
-
                             TimeEntryDetail(
                                 timeEntry = selectedTimeEntry,
                                 redmineClient = redmineClient,
@@ -977,12 +986,10 @@ fun App(
                                     // Otherwise the list keeps the entry's old row, which a later save would write back.
                                     if (!refreshed) timeEntries = timeEntries.withSavedEntry(savedEntry, currentMonth)
                                     selectedDate = computeFirstIncompleteDate(currentMonth, timeEntries, nonWorkingIsoDays)
-                                    val message = when {
-                                        updatedEntry.id == null && selectedTimeEntry != null -> Strings["entry_copied"]
-                                        updatedEntry.id == null -> Strings["entry_created"]
-                                        updatedEntry.date != selectedTimeEntry?.date -> Strings["entry_moved"]
-                                        else -> Strings["entry_updated"]
-                                    }
+                                    val message = if (updatedEntry.id == null)
+                                        Strings["entry_created"]
+                                    else
+                                        Strings["entry_updated"]
                                     selectedTimeEntry = null
                                     notifier.success(message)
 
@@ -1005,6 +1012,10 @@ fun App(
                                 initialDate = selectedDate,
                                 loggedEntries = timeEntries,
                                 dailyHours = dailyHours,
+                                entriesMonth = entriesMonth,
+                                onEntrySelected = { selectedTimeEntry = it },
+                                onChangesStateChanged = { formHasChanges = it },
+                                onMonthRequested = { currentMonth = it },
                                 onError = { notifier.error(it) }
                             )
                         }
@@ -1117,18 +1128,26 @@ fun TimeEntryDetail(
     initialDate: kotlinx.datetime.LocalDate,
     loggedEntries: List<TimeEntry> = emptyList(),
     dailyHours: Hours = WorkHours.DAILY_STANDARD_HOURS,
+    entriesMonth: YearMonth? = null,
+    onEntrySelected: (TimeEntry?) -> Unit = {},
+    onChangesStateChanged: (Boolean) -> Unit = {},
+    onMonthRequested: (YearMonth) -> Unit = {},
     onError: (String) -> Unit = {}
 ) {
+    // Set just before leaving an entry for a day without one: the new-entry form must open on
+    // that day, not on initialDate. Cleared once the form has switched.
+    var carriedDate by remember { mutableStateOf<LocalDate?>(null) }
+    LaunchedEffect(timeEntry) { carriedDate = null }
     // initialDate is deliberately NOT a remember key: it is recomputed by every background
     // reload, and re-keying would discard the user's own pick regardless of the guard below.
     var date by remember(timeEntry) {
         mutableStateOf(
-            timeEntry?.date ?: initialDate
+            timeEntry?.date ?: carriedDate ?: initialDate
         )
     }
     // Also re-keyed on focusRequestKey, which the parent bumps after a save or a cancel:
     // once the form is done, the date must follow the recomputed initialDate again.
-    var dateTouched by remember(timeEntry, focusRequestKey) { mutableStateOf(false) }
+    var dateTouched by remember(timeEntry, focusRequestKey) { mutableStateOf(timeEntry == null && carriedDate != null) }
     // Keep date in sync with selected initialDate when creating a new entry
     LaunchedEffect(initialDate, timeEntry, focusRequestKey) {
         if (timeEntry == null && !dateTouched) {
@@ -1174,23 +1193,23 @@ fun TimeEntryDetail(
             hasProject && hasActivity && hasHours && hasIssue && hasComments && notLoading
         }
 
-    val hasChanges = remember(hours, comments, selectedProject, selectedActivity, date, selectedIssue) {
+    val hasChanges = remember(timeEntry, hours, comments, selectedProject, selectedActivity, date, selectedIssue) {
         if (timeEntry == null) {
             hours.isNotEmpty() || comments.isNotEmpty() || selectedProject != null || selectedActivity != null || selectedIssue != null
         } else {
+            // A null selection is one not restored yet (its list is still loading): the
+            // dropdowns cannot be cleared, so it is never an edit.
             parsedHours != timeEntry.hours ||
                     comments != (timeEntry.comments ?: "") ||
-                    selectedProject?.id != timeEntry.project.id ||
-                    selectedActivity != timeEntry.activity ||
+                    selectedProject.let { it != null && it.id != timeEntry.project.id } ||
+                    selectedActivity.let { it != null && it.id != timeEntry.activity.id } ||
                     date != timeEntry.date ||
-                    selectedIssue?.id != timeEntry.issue.id
+                    selectedIssue.let { it != null && it.id != timeEntry.issue.id }
         }
     }
+    SideEffect { onChangesStateChanged(hasChanges) }
 
-    val canMove = timeEntry?.id != null && date != timeEntry.date
-    var isMoving by remember { mutableStateOf(false) }
-
-    fun saveEntry(move: Boolean = false) {
+    fun saveEntry() {
         if (!isValid || isSaving || isGlobalLoading) {
             return
         }
@@ -1202,13 +1221,9 @@ fun TimeEntryDetail(
         // Set synchronously: onSave suspends, so the flag must already be visible to the
         // guards above by the time a second Ctrl+S is dispatched.
         isSaving = true
-        isMoving = move
-        // Built before launching so the id and the date come from the same click: a date
-        // change handled before the coroutine starts must not turn a copy into a move.
-        val saveDate = date
         val timeEntryToSave = TimeEntry(
-            id = timeEntry?.id?.takeIf { move || saveDate == timeEntry.date },
-            date = saveDate,
+            id = timeEntry?.id,
+            date = date,
             hours = parsedHours ?: Hours.ZERO,
             project = project,
             issue = issue,
@@ -1243,6 +1258,71 @@ fun TimeEntryDetail(
             selectedActivity = null
             selectedIssue = null
             onCancel()
+        }
+    }
+
+    fun openNewEntry(day: LocalDate) {
+        if (timeEntry == null) {
+            date = day
+            dateTouched = true
+        } else {
+            carriedDate = day
+            onEntrySelected(null)
+        }
+    }
+
+    fun showDay(day: LocalDate, preferredIssueId: Int? = selectedIssue?.id) {
+        val candidates = loggedEntries.filter { it.date == day }
+        val dayEntry = candidates.firstOrNull { it.issue.id == preferredIssueId } ?: candidates.firstOrNull()
+        if (dayEntry != null) onEntrySelected(dayEntry) else openNewEntry(day)
+    }
+
+    // A day outside the list's month, with the issue to prefer, until that month's entries arrive.
+    var awaitedDay by remember { mutableStateOf<Pair<LocalDate, Int?>?>(null) }
+    LaunchedEffect(entriesMonth, loggedEntries) {
+        val (day, preferredIssueId) = awaitedDay ?: return@LaunchedEffect
+        if (entriesMonth != YearMonth(day.year, day.month)) return@LaunchedEffect
+        awaitedDay = null
+        // Anything typed while the month loaded wins over the day's existing entries.
+        if (date == day && timeEntry == null && !hasChanges) showDay(day, preferredIssueId)
+    }
+
+    var pendingSwitch by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun switchForm(replacesForm: Boolean, switch: () -> Unit) {
+        if (replacesForm && hasChanges) {
+            pendingSwitch = switch
+        } else {
+            switch()
+        }
+    }
+
+    fun selectDay(day: LocalDate) {
+        if (day == date) return
+        val month = YearMonth(day.year, day.month)
+        if (month == entriesMonth) {
+            switchForm(timeEntry != null || loggedEntries.any { it.date == day }) { showDay(day) }
+        } else {
+            switchForm(timeEntry != null) {
+                awaitedDay = day to selectedIssue?.id
+                openNewEntry(day)
+                onMonthRequested(month)
+            }
+        }
+    }
+
+    // The day's entries in list order, followed by a new entry on that day.
+    val dayEntries = loggedEntries.filter { it.date == date }
+    val dayPosition = if (timeEntry == null) {
+        dayEntries.size
+    } else {
+        dayEntries.indexOfFirst { it.id == timeEntry.id }.takeIf { it >= 0 }
+    }
+
+    fun showDayPosition(position: Int) {
+        val day = date
+        switchForm(replacesForm = true) {
+            dayEntries.getOrNull(position)?.let(onEntrySelected) ?: openNewEntry(day)
         }
     }
 
@@ -1316,34 +1396,31 @@ fun TimeEntryDetail(
         }
     }
 
-    if (showCancelConfirmation) {
-        AlertDialog(
-            onDismissRequest = { showCancelConfirmation = false },
-            title = { Text(Strings["discard_changes_title"], modifier = Modifier.heightIn(min = 24.dp)) },
-            text = { Text(Strings["discard_changes_message"], modifier = Modifier.heightIn(min = 24.dp)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showCancelConfirmation = false
-                        // Reset all fields before canceling
-                        date = initialDate
-                        dateTouched = false
-                        hours = ""
-                        comments = ""
-                        selectedProject = null
-                        selectedActivity = null
-                        selectedIssue = null
-                        onCancel()
-                    }
-                ) {
-                    Text(Strings["discard"])
-                }
+    pendingSwitch?.let { switch ->
+        DiscardChangesDialog(
+            onDiscard = {
+                pendingSwitch = null
+                switch()
             },
-            dismissButton = {
-                TextButton(onClick = { showCancelConfirmation = false }) {
-                    Text(Strings["continue_editing"])
-                }
-            }
+            onDismiss = { pendingSwitch = null }
+        )
+    }
+
+    if (showCancelConfirmation) {
+        DiscardChangesDialog(
+            onDiscard = {
+                showCancelConfirmation = false
+                // Reset all fields before canceling
+                date = initialDate
+                dateTouched = false
+                hours = ""
+                comments = ""
+                selectedProject = null
+                selectedActivity = null
+                selectedIssue = null
+                onCancel()
+            },
+            onDismiss = { showCancelConfirmation = false }
         )
     }
 
@@ -1393,11 +1470,7 @@ fun TimeEntryDetail(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = when {
-                        canMove -> Strings["copy_time_entry"]
-                        timeEntry == null -> Strings["add_time_entry"]
-                        else -> Strings["edit_time_entry"]
-                    },
+                    text = if (timeEntry == null) Strings["add_time_entry"] else Strings["edit_time_entry"],
                     style = MaterialTheme.typography.titleLarge
                 )
                 Button(
@@ -1418,18 +1491,27 @@ fun TimeEntryDetail(
             ) {
                 DatePicker(
                     selectedDate = date,
-                    onDateSelected = { date = it; dateTouched = true },
+                    onDateSelected = { selectDay(it) },
                     modifier = Modifier.width(200.dp).heightIn(min = 48.dp).focusRequester(dateFocusRequester),
                     locale = locale,
                     enabled = !isLoading && !isSaving && !isGlobalLoading
                 )
 
                 TextButton(
-                    onClick = { date = today; dateTouched = true },
+                    onClick = { selectDay(today) },
                     enabled = !isLoading && !isSaving && !isGlobalLoading
                 ) {
                     Text(Strings["today"])
                 }
+            }
+
+            if (dayEntries.isNotEmpty() && dayPosition != null) {
+                DayEntriesNavigator(
+                    position = dayPosition,
+                    count = dayEntries.size,
+                    enabled = !isLoading && !isSaving && !isGlobalLoading,
+                    onPosition = { showDayPosition(it) },
+                )
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -1464,6 +1546,10 @@ fun TimeEntryDetail(
 
             // Hours
             Column(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                val otherHours = loggedEntries
+                    .filter { it.date == date && it.id != timeEntry?.id }
+                    .sumOfHours { it.hours }
+                val remainingHours = (dailyHours - otherHours).coerceAtLeast(Hours.ZERO).roundedDownToHundredths()
                 val hoursError = when {
                     hours.isEmpty() -> null
                     parsedHours == null -> Strings["invalid_number"]
@@ -1507,38 +1593,47 @@ fun TimeEntryDetail(
                     )
 
                     TextButton(
-                        onClick = { hours = dailyHours.format() },
-                        enabled = !isLoading && !isGlobalLoading
+                        onClick = { hours = remainingHours.format() },
+                        enabled = !isLoading && !isGlobalLoading && remainingHours > Hours.ZERO
                     ) {
-                        Text(Strings["full_day"])
+                        Text(
+                            if (otherHours == Hours.ZERO) {
+                                Strings["full_day"]
+                            } else {
+                                Strings["rest_of_day"].format(formatHours(remainingHours, locale))
+                            }
+                        )
                     }
                 }
 
-                if (hoursError != null) {
-                    Text(
+                val keptHours = parsedHours?.let { WorkHours.hoursKept(it, otherHours, dailyHours) }
+                when {
+                    hoursError != null -> Text(
                         text = hoursError,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 16.dp, top = 4.dp)
                     )
-                } else if (parsedHours != null) {
-                    val otherHours = loggedEntries
-                        .filter { it.date == date && it.id != timeEntry?.id }
-                        .sumOfHours { it.hours }
-                    val kept = WorkHours.hoursKept(parsedHours, otherHours, dailyHours)
-                    if (kept < parsedHours) {
-                        Text(
-                            text = if (kept == Hours.ZERO) {
-                                Strings["hours_day_full"]
-                            } else {
-                                Strings["hours_capped_by_day"]
-                                    .format(formatHours(kept, locale), formatHours(dailyHours, locale))
-                            },
-                            color = Tone.Warning.contentColor(),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-                        )
-                    }
+
+                    parsedHours != null && keptHours != null && keptHours < parsedHours -> Text(
+                        text = if (keptHours == Hours.ZERO) {
+                            Strings["hours_day_full"]
+                        } else {
+                            Strings["hours_capped_by_day"]
+                                .format(formatHours(keptHours, locale), formatHours(dailyHours, locale))
+                        },
+                        color = Tone.Warning.contentColor(),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                    )
+
+                    otherHours > Hours.ZERO -> Text(
+                        text = Strings["hours_other_entries"]
+                            .format(formatHours(otherHours, locale), formatHours(dailyHours, locale)),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                    )
                 }
             }
 
@@ -1695,26 +1790,14 @@ fun TimeEntryDetail(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                val canSave = isValid && !isLoading && !isSaving && !isGlobalLoading
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Button(
+                    onClick = { saveEntry() },
+                    enabled = isValid && !isLoading && !isSaving && !isGlobalLoading
                 ) {
-                    if (canMove) {
-                        OutlinedButton(onClick = { saveEntry(move = true) }, enabled = canSave) {
-                            SaveButtonContent(Strings["move_entry"], busy = isSaving && isMoving)
-                        }
-                    }
-                    Button(onClick = { saveEntry() }, enabled = canSave) {
-                        SaveButtonContent(
-                            when {
-                                canMove -> Strings["copy_entry"]
-                                timeEntry?.id == null -> Strings["add_entry"]
-                                else -> Strings["update_entry"]
-                            },
-                            busy = isSaving && !isMoving
-                        )
-                    }
+                    SaveButtonContent(
+                        if (timeEntry?.id == null) Strings["add_entry"] else Strings["update_entry"],
+                        busy = isSaving
+                    )
                 }
             }
 
@@ -1725,6 +1808,84 @@ fun TimeEntryDetail(
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
             adapter = rememberScrollbarAdapter(scrollState)
         )
+    }
+}
+
+@Composable
+private fun DiscardChangesDialog(onDiscard: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(Strings["discard_changes_title"], modifier = Modifier.heightIn(min = 24.dp)) },
+        text = { Text(Strings["discard_changes_message"], modifier = Modifier.heightIn(min = 24.dp)) },
+        confirmButton = {
+            TextButton(onClick = onDiscard) {
+                Text(Strings["discard"])
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(Strings["continue_editing"])
+            }
+        }
+    )
+}
+
+/** Steps through a day's [count] entries; position [count] is a new entry on that day. */
+@Composable
+private fun DayEntriesNavigator(
+    position: Int,
+    count: Int,
+    enabled: Boolean,
+    onPosition: (Int) -> Unit,
+) {
+    val isNew = position == count
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = { onPosition(position - 1) },
+            enabled = enabled && position > 0,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = Strings["previous_day_entry"],
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Text(
+            text = if (isNew) {
+                Strings["day_new_entry_position"].format(count)
+            } else {
+                Strings["day_entry_position"].format(position + 1, count)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        IconButton(
+            onClick = { onPosition(position + 1) },
+            enabled = enabled && !isNew,
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = Strings["next_day_entry"],
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        if (!isNew) {
+            TextButton(onClick = { onPosition(count) }, enabled = enabled) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(Strings["new_entry_same_day"])
+            }
+        }
     }
 }
 
