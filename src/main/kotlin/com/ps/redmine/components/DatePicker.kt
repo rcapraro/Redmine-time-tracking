@@ -27,7 +27,8 @@ fun DatePicker(
     onDateSelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
     locale: Locale = Locale.getDefault(),
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    nonWorkingIsoDays: Set<Int> = emptySet()
 ) {
     var showDialog by remember { mutableStateOf(false) }
     var currentYearMonth by remember { mutableStateOf(YearMonth(selectedDate.year, selectedDate.month)) }
@@ -41,7 +42,13 @@ fun DatePicker(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             readOnly = true,
             trailingIcon = {
-                IconButton(onClick = { showDialog = true }, enabled = enabled) {
+                IconButton(
+                    onClick = {
+                        currentYearMonth = YearMonth(selectedDate.year, selectedDate.month)
+                        showDialog = true
+                    },
+                    enabled = enabled
+                ) {
                     Icon(
                         imageVector = Icons.Filled.CalendarMonth,
                         contentDescription = Strings["date_label"],
@@ -63,7 +70,7 @@ fun DatePicker(
                 modifier = Modifier.padding(end = 8.dp)
             )
             OutlinedButton(
-                onClick = { onDateSelected(selectedDate.previousBusinessDay()) },
+                onClick = { onDateSelected(selectedDate.previousBusinessDay(nonWorkingIsoDays)) },
                 enabled = enabled,
                 modifier = Modifier.height(28.dp).width(40.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
@@ -77,7 +84,7 @@ fun DatePicker(
             }
             Spacer(modifier = Modifier.width(4.dp))
             OutlinedButton(
-                onClick = { onDateSelected(selectedDate.nextBusinessDay()) },
+                onClick = { onDateSelected(selectedDate.nextBusinessDay(nonWorkingIsoDays)) },
                 enabled = enabled,
                 modifier = Modifier.height(28.dp).width(40.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),

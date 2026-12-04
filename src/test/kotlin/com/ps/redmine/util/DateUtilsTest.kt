@@ -77,4 +77,21 @@ class DateUtilsTest {
         assertEquals(52, isoWeekNumber(LocalDate(2023, 1, 1)))
         assertEquals(1, isoWeekNumber(LocalDate(2023, 1, 2)))
     }
+
+    @Test
+    fun `business days skip weekends`() {
+        // 2024-01-05 is a Friday, 2024-01-08 the next Monday
+        assertEquals(LocalDate(2024, 1, 8), LocalDate(2024, 1, 5).nextBusinessDay())
+        assertEquals(LocalDate(2024, 1, 5), LocalDate(2024, 1, 8).previousBusinessDay())
+    }
+
+    @Test
+    fun `business days skip the configured non-working weekdays`() {
+        val wednesdaysAndFridaysOff = setOf(3, 5)
+
+        // Tuesday 2024-01-02 → Thursday 2024-01-04 → Monday 2024-01-08
+        assertEquals(LocalDate(2024, 1, 4), LocalDate(2024, 1, 2).nextBusinessDay(wednesdaysAndFridaysOff))
+        assertEquals(LocalDate(2024, 1, 8), LocalDate(2024, 1, 4).nextBusinessDay(wednesdaysAndFridaysOff))
+        assertEquals(LocalDate(2024, 1, 4), LocalDate(2024, 1, 8).previousBusinessDay(wednesdaysAndFridaysOff))
+    }
 }

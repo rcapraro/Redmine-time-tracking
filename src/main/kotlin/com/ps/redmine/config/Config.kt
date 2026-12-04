@@ -36,7 +36,8 @@ object ConfigurationManager {
     }
 
     private fun parseNonWorkingDays(csv: String): Set<Int> =
-        csv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..5 }.toSet()
+        csv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..5 }
+            .sorted().distinct().take(MAX_NON_WORKING_DAYS).toSet()
 
     /**
      * Resolves the dark/light preference. Order of precedence:

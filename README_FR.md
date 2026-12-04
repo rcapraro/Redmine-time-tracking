@@ -236,17 +236,19 @@ Le bandeau supérieur regroupe les informations de statut et les actions globale
     - Heures restantes pour compléter le mois
     - Barres de progression par semaine, avec infobulle indiquant la plage de dates et heures / objectif. Cliquez sur
       une barre hebdomadaire pour vous positionner sur le premier jour ouvré de cette semaine.
-3. **Ajouter une nouvelle saisie de temps** : le panneau de droite est le formulaire de création/édition. Désélectionnez
-   la saisie courante (ou changez de jour) pour afficher le formulaire de création, puis remplissez :
-    - **Date** — choisir une date avec l'icône calendrier, ou utiliser les boutons `-1 / +1 jour` (jours ouvrés)
+3. **Ajouter une nouvelle saisie de temps** : le panneau de droite est le formulaire de création/édition. Cliquez sur
+   **Nouvelle saisie ce jour**, choisissez un jour sans saisie ou annulez la saisie en cours pour afficher le formulaire de
+   création, puis remplissez :
+    - **Date** — choisir une date avec l'icône calendrier, ou utiliser les boutons `-1 / +1 jour`, qui sautent les
+      week-ends et vos jours non travaillés
+    - **Projet** — menu déroulant recherchable
+    - **Ticket** — menu déroulant recherchable filtré par le projet sélectionné
+    - **Activité** — menu déroulant recherchable
     - **Heures** — nombre d'heures travaillées, avec deux décimales au plus (`3.75` ou `3,75`). Le bouton « Journée
       complète » le remplit avec vos heures du jour ; quand le jour a déjà d'autres saisies, il devient « Reste du
       jour » et remplit ce qui reste, et le formulaire indique combien d'heures ces autres saisies comptent. Redmine
       plafonne chaque journée à ces heures : si la saisie les dépasse, le formulaire indique combien d'heures seront
       réellement gardées.
-    - **Projet** — menu déroulant recherchable
-    - **Ticket** — menu déroulant recherchable filtré par le projet sélectionné
-    - **Activité** — menu déroulant recherchable
     - **Commentaires** — obligatoires, 255 caractères max
 4. **Modifier une saisie existante** : cliquez sur n'importe quelle saisie de la liste pour la charger dans le
    formulaire de droite. Changer de jour dans le formulaire (calendrier, -1/+1, Aujourd'hui) charge la saisie de ce

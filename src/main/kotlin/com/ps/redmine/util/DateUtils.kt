@@ -31,25 +31,26 @@ fun lengthOfMonth(year: Int, month: Int): Int {
     return lastOfThis.day
 }
 
+private fun LocalDate.isBusinessDay(nonWorkingIsoDays: Set<Int>): Boolean =
+    !isWeekend() && dayOfWeek.isoDayNumber !in nonWorkingIsoDays
+
 /**
- * Returns the next business day (skipping weekends).
+ * Returns the next business day, skipping weekends and the [nonWorkingIsoDays] weekdays.
  */
-fun LocalDate.nextBusinessDay(): LocalDate {
+fun LocalDate.nextBusinessDay(nonWorkingIsoDays: Set<Int> = emptySet()): LocalDate {
     var nextDay = this.plus(1, DateTimeUnit.DAY)
-    // Skip Saturday (6) and Sunday (7)
-    while (nextDay.dayOfWeek.isoDayNumber in WEEKEND_ISO_DAYS) {
+    while (!nextDay.isBusinessDay(nonWorkingIsoDays)) {
         nextDay = nextDay.plus(1, DateTimeUnit.DAY)
     }
     return nextDay
 }
 
 /**
- * Returns the previous business day (skipping weekends).
+ * Returns the previous business day, skipping weekends and the [nonWorkingIsoDays] weekdays.
  */
-fun LocalDate.previousBusinessDay(): LocalDate {
+fun LocalDate.previousBusinessDay(nonWorkingIsoDays: Set<Int> = emptySet()): LocalDate {
     var prevDay = this.minus(1, DateTimeUnit.DAY)
-    // Skip Saturday (6) and Sunday (7)
-    while (prevDay.dayOfWeek.isoDayNumber in WEEKEND_ISO_DAYS) {
+    while (!prevDay.isBusinessDay(nonWorkingIsoDays)) {
         prevDay = prevDay.minus(1, DateTimeUnit.DAY)
     }
     return prevDay

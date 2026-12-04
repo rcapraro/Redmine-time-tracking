@@ -222,16 +222,17 @@ The top bar groups status information and global actions:
     - Remaining hours needed to complete the month
     - Per-week progress bars with tooltips showing the date range and hours / target. Click a weekly bar to jump to the
       first working day of that week.
-3. **Add a new time entry**: the right-hand panel is the create/edit form. Deselect the current entry (or change day) to
-   show the create form, then fill in:
-    - **Date** — pick a date with the calendar icon, or use the `-1 / +1 day` business-day buttons
+3. **Add a new time entry**: the right-hand panel is the create/edit form. Click **New entry on this day**, pick a day
+   without entries, or cancel the current entry to show the create form, then fill in:
+    - **Date** — pick a date with the calendar icon, or use the `-1 / +1 day` buttons, which skip weekends and your
+      non-working days
+    - **Project** — searchable dropdown
+    - **Issue** — searchable dropdown filtered by the selected project
+    - **Activity** — searchable dropdown
     - **Hours** — number of hours worked, with at most two decimals (`3.75` or `3,75`). The "Full Day" button fills it
       with your daily hours; when the day already has other entries it becomes "Rest of Day" and fills in what is left,
       and the form shows how many hours those other entries hold. Redmine caps each day at those hours: when an entry
       would go past them, the form shows how many hours will actually be kept.
-    - **Project** — searchable dropdown
-    - **Issue** — searchable dropdown filtered by the selected project
-    - **Activity** — searchable dropdown
     - **Comments** — required, max 255 characters
 4. **Edit existing entries**: click any entry in the list to load it into the form on the right. Changing the day in the
    form (calendar, -1/+1, Today) loads that day's entry, preferably the one on the same issue, or an empty form when the

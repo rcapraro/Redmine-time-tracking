@@ -235,9 +235,10 @@ fun App(
     var focusRequestKey by remember { mutableStateOf(0) }
 
     fun showMonth(month: YearMonth) = leaveForm {
+        // A new entry being typed keeps the day picked for it rather than jumping into this month.
+        if (selectedTimeEntry != null || !formHasChanges) focusRequestKey++
         selectedTimeEntry = null
         currentMonth = month
-        focusRequestKey++
     }
     val totalHours = remember(timeEntries) { timeEntries.sumOfHours { it.hours } }
 
@@ -327,6 +328,7 @@ fun App(
                 )
                 // Clear the time entries list when an error occurs
                 timeEntries = emptyList()
+                entriesMonth = null
                 // In case of error, keep selectedDate unchanged
             } finally {
                 // A cancelled load must not clear the flags its successor just set
@@ -666,7 +668,7 @@ fun App(
                         currentUser = currentUser,
                         impersonatedUser = impersonatedUser,
                         allUsers = allUsers,
-                        onImpersonate = { target -> leaveForm { impersonatedUser = target } },
+                        onImpersonate = { target -> leaveForm(replacesForm = true) { impersonatedUser = target } },
                         locale = currentLocale,
                         languageKey = currentLanguage,
                     )
@@ -1021,10 +1023,13 @@ fun App(
                                 initialDate = selectedDate,
                                 loggedEntries = timeEntries,
                                 dailyHours = dailyHours,
+                                nonWorkingIsoDays = nonWorkingIsoDays,
                                 entriesMonth = entriesMonth,
                                 onEntrySelected = { selectedTimeEntry = it },
                                 onChangesStateChanged = { formHasChanges = it },
-                                onMonthRequested = { currentMonth = it },
+                                onMonthRequested = { month ->
+                                    if (month == currentMonth) loadTimeEntries(month) else currentMonth = month
+                                },
                                 copySource = formCopySource,
                                 onCopyApplied = { formCopySource = null },
                                 onError = { notifier.error(it) }
@@ -1139,6 +1144,7 @@ fun TimeEntryDetail(
     initialDate: kotlinx.datetime.LocalDate,
     loggedEntries: List<TimeEntry> = emptyList(),
     dailyHours: Hours = WorkHours.DAILY_STANDARD_HOURS,
+    nonWorkingIsoDays: Set<Int> = emptySet(),
     entriesMonth: YearMonth? = null,
     onEntrySelected: (TimeEntry?) -> Unit = {},
     onChangesStateChanged: (Boolean) -> Unit = {},
@@ -1158,8 +1164,8 @@ fun TimeEntryDetail(
             timeEntry?.date ?: carriedDate ?: initialDate
         )
     }
-    // Also re-keyed on focusRequestKey, which the parent bumps after a save or a cancel:
-    // once the form is done, the date must follow the recomputed initialDate again.
+    // Also re-keyed on focusRequestKey, which the parent bumps after a save, a cancel or a month
+    // change from the list: the date must then follow the recomputed initialDate again.
     var dateTouched by remember(timeEntry, focusRequestKey) { mutableStateOf(timeEntry == null && carriedDate != null) }
     // Keep date in sync with selected initialDate when creating a new entry
     LaunchedEffect(initialDate, timeEntry, focusRequestKey) {
@@ -1191,6 +1197,7 @@ fun TimeEntryDetail(
         if (current == null || projects.any { it.id == current.id }) projects else projects + current
     }
     var activities by remember { mutableStateOf<List<Activity>>(emptyList()) }
+    var activitiesProjectId by remember { mutableStateOf<Int?>(null) }
     var issues by remember { mutableStateOf<List<Issue>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var isLoadingIssues by remember { mutableStateOf(false) }
@@ -1221,7 +1228,8 @@ fun TimeEntryDetail(
         } else {
             // A null selection is one not restored yet (its list is still loading): the
             // dropdowns cannot be cleared, so it is never an edit.
-            parsedHours != baseline.hours ||
+            // The field shows hours rounded to two decimals: 1h20 (1.3333 h) reads back as 1.33.
+            parsedHours != Hours.parse(baseline.hours.toString()) ||
                     comments != (baseline.comments ?: "") ||
                     selectedProject.let { it != null && it.id != baseline.project.id } ||
                     selectedActivity.let { it != null && it.id != baseline.activity.id } ||
@@ -1230,6 +1238,9 @@ fun TimeEntryDetail(
         }
     }
     SideEffect { onChangesStateChanged(hasChanges) }
+    val isFilledNewEntry = timeEntry == null && (hasChanges || lastCreated != null)
+    // An untouched new-entry form flags no missing field: nothing has been left out yet.
+    val showMissingFields = timeEntry != null || hasChanges
 
     fun saveEntry() {
         if (!isValid || isSaving || isGlobalLoading) {
@@ -1310,7 +1321,7 @@ fun TimeEntryDetail(
         if (entriesMonth != YearMonth(day.year, day.month)) return@LaunchedEffect
         awaitedDay = null
         // Anything typed while the month loaded wins over the day's existing entries.
-        if (date == day && timeEntry == null && !hasChanges) showDay(day, preferredIssueId)
+        if (date == day && timeEntry == null && !isFilledNewEntry) showDay(day, preferredIssueId)
     }
 
     var pendingSwitch by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1326,7 +1337,7 @@ fun TimeEntryDetail(
     fun selectDay(day: LocalDate) {
         if (day == date) return
         val month = YearMonth(day.year, day.month)
-        if (timeEntry == null && hasChanges) {
+        if (isFilledNewEntry) {
             // A new entry being filled in (or copied) moves to that day; the navigator lists the day's entries.
             openNewEntry(day)
             if (month != entriesMonth) onMonthRequested(month)
@@ -1385,12 +1396,14 @@ fun TimeEntryDetail(
 
                 // Load issues for the selected project
                 issues = redmineClient.getIssues(project.id)
+                activitiesProjectId = project.id
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 onError(Strings["error_loading_issues_activities"])
                 issues = emptyList()
                 activities = emptyList()
+                activitiesProjectId = project.id
             } finally {
                 isLoadingIssues = false
             }
@@ -1427,8 +1440,12 @@ fun TimeEntryDetail(
     }
 
     // A copy from the list fills the new-entry form once, then is handed back so that it never applies again.
-    LaunchedEffect(copySource, projects) {
+    LaunchedEffect(copySource, projects, timeEntry) {
         val source = copySource ?: return@LaunchedEffect
+        if (timeEntry != null) {
+            onCopyApplied()
+            return@LaunchedEffect
+        }
         if (projects.isEmpty()) return@LaunchedEffect
         hours = source.hours.toString()
         comments = source.comments ?: ""
@@ -1529,7 +1546,8 @@ fun TimeEntryDetail(
                     onDateSelected = { selectDay(it) },
                     modifier = Modifier.width(200.dp).heightIn(min = 48.dp).focusRequester(dateFocusRequester),
                     locale = locale,
-                    enabled = !isLoading && !isSaving && !isGlobalLoading
+                    enabled = !isLoading && !isSaving && !isGlobalLoading,
+                    nonWorkingIsoDays = nonWorkingIsoDays
                 )
 
                 TextButton(
@@ -1562,7 +1580,7 @@ fun TimeEntryDetail(
                     },
                     itemText = { project: Project -> project.name },
                     label = { Text(Strings["project_label"]) },
-                    isError = !isLoading && projects.isNotEmpty() && selectedProject == null,
+                    isError = showMissingFields && !isLoading && projects.isNotEmpty() && selectedProject == null,
                     enabled = !isLoading && !isGlobalLoading,
                     isLoading = isLoading,
                     noItemsText = Strings["no_projects"]
@@ -1570,6 +1588,94 @@ fun TimeEntryDetail(
                 if (!isLoading && projects.isEmpty()) {
                     Text(
                         text = Strings["no_projects"],
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Issue dropdown
+            Column(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                SearchableDropdown(
+                    items = issues,
+                    selectedItem = selectedIssue,
+                    onItemSelected = { issue: Issue ->
+                        selectedIssue = issue
+                    },
+                    itemText = { issue: Issue -> "#${issue.id} - ${issue.subject}" },
+                    label = { Text(Strings["issue_label"]) },
+                    placeholder = { Text(Strings["select_issue_placeholder"]) },
+                    isError = showMissingFields && !isLoading && issues.isNotEmpty() && selectedIssue == null,
+                    enabled = !isLoading && !isGlobalLoading,
+                    isLoading = isLoadingIssues,
+                    noItemsText = Strings["no_issues_available"]
+                )
+                when {
+                    isLoadingIssues -> {
+                        val project = selectedProject
+                        Text(
+                            text = if (project != null)
+                                Strings["loading_issues_for_project"].format(project.name)
+                            else
+                                Strings["loading_issues"],
+                            color = MaterialTheme.colorScheme.secondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                        )
+                    }
+
+                    selectedProject == null -> {
+                        Text(
+                            text = Strings["select_project_first"],
+                            color = MaterialTheme.colorScheme.secondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                        )
+                    }
+
+                    issues.isEmpty() -> {
+                        // Snapshot state values once so the branch body sees a consistent view
+                        val currentIssue = selectedIssue
+                        val project = selectedProject
+                        val text = when {
+                            currentIssue != null -> Strings["showing_issue"].format(currentIssue.id)
+                            project != null -> Strings["no_issues_for_project"].format(project.name)
+                            else -> Strings["no_issues_available"]
+                        }
+                        Text(
+                            text = text,
+                            color = if (currentIssue != null) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Activity dropdown
+            Column(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                SearchableDropdown(
+                    items = activities,
+                    selectedItem = selectedActivity,
+                    onItemSelected = { activity: Activity ->
+                        selectedActivity = activity
+                    },
+                    itemText = { activity: Activity -> activity.name },
+                    label = { Text(Strings["activity_label"]) },
+                    isError = showMissingFields && !isLoading && activities.isNotEmpty() && selectedActivity == null,
+                    enabled = !isLoading && !isGlobalLoading,
+                    isLoading = isLoading,
+                    noItemsText = Strings["no_activities"]
+                )
+                if (selectedProject.let { it != null && it.id == activitiesProjectId } && activities.isEmpty()) {
+                    Text(
+                        text = Strings["no_activities"],
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 16.dp, top = 4.dp)
@@ -1601,10 +1707,7 @@ fun TimeEntryDetail(
                         value = hours,
                         onValueChange = { input: String ->
                             if (input.isEmpty() || input.matches(Hours.INPUT_REGEX)) {
-                                val parsed = Hours.parse(input)
-                                if (parsed == null || parsed <= dailyHours) {
-                                    hours = input
-                                }
+                                hours = input
                             }
                         },
                         modifier = Modifier.width(200.dp).heightIn(min = 48.dp).then(shortcutHandler),
@@ -1674,94 +1777,6 @@ fun TimeEntryDetail(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Issue dropdown
-            Column(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                SearchableDropdown(
-                    items = issues,
-                    selectedItem = selectedIssue,
-                    onItemSelected = { issue: Issue ->
-                        selectedIssue = issue
-                    },
-                    itemText = { issue: Issue -> "#${issue.id} - ${issue.subject}" },
-                    label = { Text(Strings["issue_label"]) },
-                    placeholder = { Text(Strings["select_issue_placeholder"]) },
-                    isError = !isLoading && issues.isNotEmpty() && selectedIssue == null,
-                    enabled = !isLoading && !isGlobalLoading,
-                    isLoading = isLoadingIssues,
-                    noItemsText = Strings["no_issues_available"]
-                )
-                when {
-                    isLoadingIssues -> {
-                        val project = selectedProject
-                        Text(
-                            text = if (project != null)
-                                Strings["loading_issues_for_project"].format(project.name)
-                            else
-                                Strings["loading_issues"],
-                            color = MaterialTheme.colorScheme.secondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-                        )
-                    }
-
-                    selectedProject == null -> {
-                        Text(
-                            text = Strings["select_project_first"],
-                            color = MaterialTheme.colorScheme.secondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-                        )
-                    }
-
-                    issues.isEmpty() -> {
-                        // Snapshot state values once so the branch body sees a consistent view
-                        val currentIssue = selectedIssue
-                        val project = selectedProject
-                        val text = when {
-                            currentIssue != null -> Strings["showing_issue"].format(currentIssue.id)
-                            project != null -> Strings["no_issues_for_project"].format(project.name)
-                            else -> Strings["no_issues_available"]
-                        }
-                        Text(
-                            text = text,
-                            color = if (currentIssue != null) MaterialTheme.colorScheme.secondary
-                            else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Activity dropdown
-            Column(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                SearchableDropdown(
-                    items = activities,
-                    selectedItem = selectedActivity,
-                    onItemSelected = { activity: Activity ->
-                        selectedActivity = activity
-                    },
-                    itemText = { activity: Activity -> activity.name },
-                    label = { Text(Strings["activity_label"]) },
-                    isError = !isLoading && activities.isNotEmpty() && selectedActivity == null,
-                    enabled = !isLoading && !isGlobalLoading,
-                    isLoading = isLoading,
-                    noItemsText = Strings["no_activities"]
-                )
-                if (!isLoading && activities.isEmpty()) {
-                    Text(
-                        text = Strings["no_activities"],
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
             // Comments
             Column(modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp)) {
                 OutlinedTextField(
@@ -1775,7 +1790,7 @@ fun TimeEntryDetail(
                     label = { Text(Strings["comments_label"]) },
                     minLines = 5,
                     enabled = !isLoading && !isGlobalLoading,
-                    isError = !isLoading && comments.isEmpty(),
+                    isError = showMissingFields && !isLoading && comments.isEmpty(),
                     trailingIcon = if (comments.isNotEmpty()) {
                         {
                             IconButton(
@@ -1791,7 +1806,7 @@ fun TimeEntryDetail(
                     } else null
                 )
 
-                if (!isLoading && comments.isEmpty()) {
+                if (showMissingFields && !isLoading && comments.isEmpty()) {
                     Text(
                         text = Strings["comments_required"],
                         color = MaterialTheme.colorScheme.error,
@@ -1865,7 +1880,7 @@ private fun DiscardChangesDialog(onDiscard: () -> Unit, onDismiss: () -> Unit) {
     )
 }
 
-/** Steps through a day's [count] entries; position [count] is a new entry on that day. */
+// Position count is a new entry on that day, after its count existing entries.
 @Composable
 private fun DayEntriesNavigator(
     position: Int,
