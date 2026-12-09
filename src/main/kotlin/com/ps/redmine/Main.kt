@@ -241,10 +241,14 @@ fun App(
     // Bumped after a save, a cancel or a month change from the list: the form's date then
     // follows selectedDate again, and the Date field takes the focus.
     var focusRequestKey by remember { mutableStateOf(0) }
+    // Set when the form follows a month change: once loaded, a full day opens its first entry.
+    var openFullDayOnLoad by remember { mutableStateOf(false) }
 
     fun showMonth(month: YearMonth) = leaveForm {
         // A new entry being typed keeps the day picked for it rather than jumping into this month.
-        if (selectedTimeEntry != null || !formHasChanges) focusRequestKey++
+        val formFollows = selectedTimeEntry != null || !formHasChanges
+        if (formFollows) focusRequestKey++
+        if (month != currentMonth) openFullDayOnLoad = formFollows
         selectedTimeEntry = null
         currentMonth = month
     }
@@ -312,6 +316,8 @@ fun App(
         loadJob?.cancel()
         val user = impersonatedUser
         val version = configVersion
+        val openFullDay = openFullDayOnLoad
+        openFullDayOnLoad = false
         loadJob = scope.launch {
             isLoading = true
             try {
@@ -323,7 +329,14 @@ fun App(
                 entriesUser = user
                 entriesConfigVersion = version
                 // After loading, set selectedDate to first non-complete day of the month
-                selectedDate = computeFirstIncompleteDate(yearMonth, timeEntries, nonWorkingIsoDays)
+                val firstDate = computeFirstIncompleteDate(yearMonth, timeEntries, nonWorkingIsoDays)
+                selectedDate = firstDate
+                // A complete month has no incomplete day: show the first day's entry, as day navigation does.
+                val dayEntries = timeEntries.filter { it.date == firstDate }
+                val dayIsFull = WorkHours.isDayFull(dayEntries.sumOfHours { it.hours }, dailyHours)
+                if (openFullDay && dayIsFull && selectedTimeEntry == null && !formHasChanges) {
+                    selectedTimeEntry = dayEntries.firstOrNull()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
